@@ -741,7 +741,9 @@ static bool is_stun_payload(const unsigned char *pl, size_t n) {
 static bool run_steps(const Strategy &st, unsigned char *pkt, size_t plen,
                       const Pkt &d, const unsigned char *pl, int sni_off,
                       const std::string &sni, unsigned ifi, unsigned subi,
-                      Runtime &rt) {
+                      Runtime &rt, const std::vector<Step> *variant = nullptr) {
+    // какой набор шагов исполнять: основной или выбранный вариант
+    const std::vector<Step> &steps = variant ? *variant : st.steps;
     unsigned seq = ((unsigned)pkt[d.tcp + 4] << 24) | ((unsigned)pkt[d.tcp + 5] << 16) |
                    ((unsigned)pkt[d.tcp + 6] << 8) | pkt[d.tcp + 7];
     unsigned ack = ((unsigned)pkt[d.tcp + 8] << 24) | ((unsigned)pkt[d.tcp + 9] << 16) |
@@ -791,7 +793,7 @@ static bool run_steps(const Strategy &st, unsigned char *pkt, size_t plen,
         return true;
     };
 
-    for (const Step &s : st.steps) {
+    for (const Step &s : steps) {
         if (!s.enabled) continue;
         if (!action_supported(s.action)) {
             if (g_verbose)
@@ -1170,13 +1172,49 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
 
     Strategy *st = rt.strategies.find(sni);
     if (st) {
+        /*
+         * Автоподбор: если у стратегии есть варианты, то каждый НОВЫЙ
+         * ClientHello (браузер открывает новое соединение после обрыва)
+         * получает следующий вариант по кругу.
+         *
+         * Почему так, а не по RST: движок видит только исходящий трафик
+         * и не может узнать, что DPI порвал соединение. Зато браузер
+         * сам повторяет попытку — и перебор идёт естественным путём.
+         * Счётчик ограничен окном времени: если домен «остыл»,
+         * начинаем снова с лучшего варианта.
+         */
+        const std::vector<Step> *use = nullptr;
+        int vidx = -1;
+
+        if (!st->variants.empty()) {
+            static std::map<std::string, std::pair<int, std::time_t>> vtries;
+            std::time_t now = std::time(nullptr);
+            auto &slot = vtries[sni];
+
+            // >60 секунд — считаем, что домен остыл, начинаем с начала
+            if (slot.second == 0 || now - slot.second > 60) slot.first = 0;
+            slot.second = now;
+
+            vidx = slot.first % (int)st->variants.size();
+            slot.first++;
+
+            use = &st->variants[vidx];
+        }
+
         bool drop = run_steps(*st, pkt, plen, d, pl, sni_off, sni,
-                              ifi, subi, rt);
+                              ifi, subi, rt, use);
         g_count++;
-        if (g_verbose || g_count <= 20)
+        if (use) {
+            if (g_verbose || g_count <= 200)
+                printf("[egrsplitcore] #%llu SNI=%s стратегия=%s вариант=%d/%zu steps=%zu%s\n",
+                       g_count, sni.c_str(), st->name.c_str(),
+                       vidx + 1, st->variants.size(), use->size(),
+                       drop ? " drop" : "");
+        } else if (g_verbose || g_count <= 20) {
             printf("[egrsplitcore] #%llu SNI=%s стратегия=%s steps=%zu%s\n",
                    g_count, sni.c_str(), st->name.c_str(),
                    st->steps.size(), drop ? " drop" : "");
+        }
         fflush(stdout);
         if (drop) {
             // оригинал отброшен — ничего не отправляем
@@ -1268,6 +1306,7 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
 
 int main(int argc, char **argv) {
     Runtime rt;
+    bool selftest = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto nx = [&]() -> const char * { return i + 1 < argc ? argv[++i] : ""; };
@@ -1286,6 +1325,7 @@ int main(int argc, char **argv) {
         else if (a == "--no-split") rt.cfg.use_split = false;
         else if (a == "--ip-id-zero") rt.cfg.ipid_zero = true;
         else if (a == "-v" || a == "--verbose") rt.cfg.verbose = true;
+        else if (a == "--selftest") selftest = true;
         else if (a == "-h" || a == "--help") {
             printf("egrsplitcore — ядро движка EGRESS\n"
                    "  --port N               порт (443)\n"
@@ -1298,7 +1338,9 @@ int main(int argc, char **argv) {
                    "  --fake-sni HOST        SNI фейка (www.google.com)\n"
                    "  --fake-ttl N           TTL фейка (8)\n"
                    "  --ip-id-zero           обнулять IP ID\n"
-                   "  --no-fake / --no-split\n");
+                   "  --no-fake / --no-split\n"
+                   "  --selftest             показать загруженные стратегии\n"
+                   "                         и порядок переключения вариантов\n");
             return 0;
         }
     }
@@ -1441,9 +1483,54 @@ int main(int argc, char **argv) {
         if (nfiles > 0) {
             printf("[egrsplitcore] стратегий: %d -> %s\n", nfiles,
                    rt.strategies.summary().c_str());
+
+            // сколько вариантов автоподбора загрузилось в каждой стратегии
+            for (const auto &s : rt.strategies.list) {
+                if (s.variants.empty()) continue;
+                printf("[egrsplitcore] автоподбор: %s — вариантов %zu",
+                       s.name.c_str(), s.variants.size());
+                for (size_t i = 0; i < s.variants.size(); i++)
+                    printf(" [%zu: %zu шагов]", i + 1, s.variants[i].size());
+                printf("\n");
+            }
+
             if (!rt.strategies.universal.empty())
                 printf("[egrsplitcore] универсальная: %s (обрабатывает всё)\n",
                        rt.strategies.universal.front()->name.c_str());
+
+            /*
+             * Самопроверка: показывает порядок переключения вариантов
+             * без запуска драйвера. Нужна, чтобы убедиться, что автоподбор
+             * читается из JSON так, как задумано.
+             */
+            if (selftest) {
+                printf("\n=== САМОПРОВЕРКА: варианты автоподбора ===\n");
+                bool any = false;
+                for (const auto &s : rt.strategies.list) {
+                    if (s.variants.empty()) continue;
+                    any = true;
+                    printf("\nстратегия %s (%s), домен берётся из %s\n",
+                           s.name.c_str(), s.file.c_str(), s.items.c_str());
+                    printf("  основной набор: %zu шагов\n", s.steps.size());
+                    for (size_t v = 0; v < s.variants.size(); v++) {
+                        printf("  вариант %zu/%zu:", v + 1, s.variants.size());
+                        for (const Step &st2 : s.variants[v]) {
+                            printf(" %s", st2.action.c_str());
+                            if (st2.action == "split") {
+                                printf("(at=%s", st2.at.c_str());
+                                if (st2.seqovl) printf(",ovl=%d", st2.seqovl);
+                                printf(")");
+                            } else if (st2.action == "fake") {
+                                printf("(sni=%s,ttl=%d)", st2.sni.c_str(), st2.ttl);
+                            }
+                        }
+                        printf("\n");
+                    }
+                }
+                if (!any) printf("\nни в одной стратегии нет поля \"variants\"\n");
+                printf("\nпорядок при повторах: 1 -> 2 -> ... -> N -> 1 (сброс через 60 с)\n");
+                printf("=== КОНЕЦ САМОПРОВЕРКИ ===\n\n");
+            }
         } else {
             printf("[egrsplitcore] папка config\\strategies пуста или не найдена\n");
         }

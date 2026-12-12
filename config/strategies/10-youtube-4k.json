@@ -1,15 +1,63 @@
 {
   "name": "10-youtube-4k",
-  "description": "YouTube: страницы, поиск, API, видео 4K и превью (ytimg). Фейк с порчей TCP timestamp.",
+  "description": "YouTube: страницы, поиск, API, видео 4K и превью (ytimg). Автоподбор: при повторных соединениях движок берёт следующий вариант.",
   "match": "hosts",
   "items": "hosts-youtube.txt",
   "enabled": true,
   "priority": 100,
+
   "steps": [
     { "action": "ipid", "mode": "zero" },
     { "action": "fake", "sni": "www.google.com", "ttl": 8, "fooling": "ts" },
     { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
       "seqovl": 568, "pattern": "patterns/tls_google.bin" },
     { "action": "drop" }
+  ],
+
+  "variants": [
+    {
+      "comment": "1. основной: фейк + разрез midsld + перекрытие 568",
+      "steps": [
+        { "action": "ipid", "mode": "zero" },
+        { "action": "fake", "sni": "www.google.com", "ttl": 8, "fooling": "ts" },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "comment": "2. без фейка: только разрез midsld — слабее, стабильнее",
+      "steps": [
+        { "action": "ipid", "mode": "zero" },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "comment": "3. разрез в начале SNI без перекрытия",
+      "steps": [
+        { "action": "split", "at": "sni", "to": "pos", "seq": "orig" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "comment": "4. другая позиция (2 байта от начала TLS), перекрытие меньше",
+      "steps": [
+        { "action": "ipid", "mode": "zero" },
+        { "action": "split", "at": "2", "to": "pos", "seq": "minus",
+          "seqovl": 100, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "comment": "5. фейк без порчи timestamp + большой сегмент",
+      "steps": [
+        { "action": "fake", "sni": "www.google.com", "ttl": 8 },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "orig",
+          "seqovl": 300 },
+        { "action": "drop" }
+      ]
+    }
   ]
 }

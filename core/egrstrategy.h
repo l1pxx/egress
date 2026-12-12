@@ -75,6 +75,19 @@ struct Strategy {
     int priority = 100;
     std::string file;                 // откуда загружена
     std::vector<Step> steps;
+
+    /*
+     * Варианты шагов для автоподбора. Пусто — используется steps.
+     *
+     * Зачем: у движка нет обратной связи (он видит только исходящий
+     * трафик и не может узнать, что DPI порвал соединение). Поэтому
+     * подбор идёт «слепо», но по делу: браузер сам повторяет
+     * соединение после обрыва, и каждое новое соединение к тому же
+     * домену получает СЛЕДУЮЩИЙ вариант.
+     *
+     * Порядок задаётся в JSON полем "variants": [ {"steps":[...]}, ... ].
+     */
+    std::vector<std::vector<Step>> variants;
 };
 
 // ---- разбор одиночного файла стратегии ----
@@ -161,18 +174,11 @@ inline bool parse_file(const std::string &path, Strategy &st) {
     if (!pr.empty()) st.priority = atoi(pr.c_str());
     st.file = path;
 
-    size_t sa = body.find("\"steps\"");
-    if (sa == std::string::npos) return !st.name.empty();
-    size_t sarr = body.find('[', sa);
-    if (sarr == std::string::npos) return !st.name.empty();
-
-    size_t k = sarr + 1;
-    while (k < body.size()) {
-        size_t so = body.find('{', k);
-        if (so == std::string::npos) break;
-        size_t sc = match_brace(body, so);
-        if (sc == std::string::npos) break;
-        std::string sb = body.substr(so, sc - so + 1);
+    /*
+     * Разбор одного объекта шага {"action": "...", ...}.
+     * Вынесено отдельно: тем же кодом читаются и "steps", и "variants".
+     */
+    auto parse_step = [](const std::string &sb) {
         Step sp;
         sp.action = field(sb, "action");
         sp.sni = field(sb, "sni");
@@ -198,13 +204,107 @@ inline bool parse_file(const std::string &path, Strategy &st) {
         sp.tamper_mode = field(sb, "tamper");
         sp.pos = atoi(field(sb, "pos").c_str());
         if (sp.pos <= 0) sp.pos = 32;
-        if (!sp.action.empty()) st.steps.push_back(sp);
+        return sp;
+    };
 
-        k = sc + 1;
-        size_t rb = body.find(']', sc);
-        size_t nb = body.find('{', sc);
-        if (rb != std::string::npos && (nb == std::string::npos || rb < nb)) break;
+    /*
+     * Читает массив шагов, начиная с '[' на позиции open.
+     * Возвращает позицию СРАЗУ ПОСЛЕ закрывающей ']' (или npos).
+     */
+    auto parse_steps = [&](const std::string &src, size_t open,
+                           std::vector<Step> &out) -> size_t {
+        int depth = 0;
+        bool inStr = false;
+        size_t close = std::string::npos;
+
+        // находим закрывающую ']' с учётом вложенных {}
+        for (size_t i = open; i < src.size(); i++) {
+            char c = src[i];
+            if (c == '\\' && inStr) { i++; continue; }
+            if (c == '"') { inStr = !inStr; continue; }
+            if (inStr) continue;
+            if (c == '[') depth++;
+            else if (c == ']') { depth--; if (depth == 0) { close = i; break; } }
+        }
+        if (close == std::string::npos) return std::string::npos;
+
+        size_t k = open + 1;
+        while (k < close) {
+            size_t so = src.find('{', k);
+            if (so == std::string::npos || so >= close) break;
+            size_t sc = match_brace(src, so);
+            if (sc == std::string::npos || sc > close) break;
+
+            Step sp = parse_step(src.substr(so, sc - so + 1));
+            if (!sp.action.empty()) out.push_back(sp);
+            k = sc + 1;
+        }
+        return close + 1;
+    };
+
+    /*
+     * Основные шаги: "steps": [ ... ].
+     * Если поля нет — считается только variants.
+     */
+    size_t sa = body.find("\"steps\"");
+    if (sa != std::string::npos) {
+        size_t sarr = body.find('[', sa);
+        if (sarr != std::string::npos)
+            parse_steps(body, sarr, st.steps);
     }
+
+    /*
+     * Варианты: "variants": [ { "steps": [ ... ] }, { "steps": [ ... ] } ]
+     *
+     * Разбираем вручную: каждый элемент внешнего массива — объект
+     * с собственным "steps". Порядок сохраняется как в файле.
+     */
+    size_t va = body.find("\"variants\"");
+    if (va != std::string::npos) {
+        size_t varr = body.find('[', va);
+        if (varr != std::string::npos) {
+            int depth = 0;
+            bool inStr = false;
+            size_t vclose = std::string::npos;
+            for (size_t i = varr; i < body.size(); i++) {
+                char c = body[i];
+                if (c == '\\' && inStr) { i++; continue; }
+                if (c == '"') { inStr = !inStr; continue; }
+                if (inStr) continue;
+                if (c == '[') depth++;
+                else if (c == ']') { depth--; if (depth == 0) { vclose = i; break; } }
+            }
+
+            if (vclose != std::string::npos) {
+                size_t k = varr + 1;
+                while (k < vclose) {
+                    size_t vo = body.find('{', k);
+                    if (vo == std::string::npos || vo >= vclose) break;
+                    size_t vc = match_brace(body, vo);
+                    if (vc == std::string::npos || vc > vclose) break;
+
+                    std::string vb = body.substr(vo, vc - vo + 1);
+                    size_t vs = vb.find("\"steps\"");
+                    if (vs != std::string::npos) {
+                        size_t vsa = vb.find('[', vs);
+                        if (vsa != std::string::npos) {
+                            std::vector<Step> one;
+                            parse_steps(vb, vsa, one);
+                            if (!one.empty()) st.variants.push_back(one);
+                        }
+                    }
+                    k = vc + 1;
+                }
+            }
+        }
+    }
+
+    /*
+     * Валидность: нужны либо steps, либо хотя бы один вариант.
+     * Стратегия без шагов не должна грузиться — иначе домен попадёт
+     * к ней и обработается «ничем».
+     */
+    if (st.steps.empty() && st.variants.empty()) return false;
     return !st.name.empty();
 }
 
