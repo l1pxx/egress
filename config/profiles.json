@@ -1,0 +1,93 @@
+# profiles.json — наборы профилей для кнопки «Старт» в интерфейсе.
+#
+# ВАЖНО: это НЕ стратегии по доменам (они в strategies.json).
+# Профиль — это резервный режим: когда стратегии из strategies.json
+# почему-то не применились, движок работает по профилю.
+#
+# Профили подобраны под реально работающие сервисы.
+# Проверено на этой сети (2026-12):
+#   youtube-4k   — страницы + видео 4K
+#   discord      — Discord и голос (голос идёт по UDP, отдельный фильтр)
+#   universal    — максимальный охват: фейк + перекрытие
+#
+# Поля:
+#   split_pos      позиция разреза: midsld | sni | endhost | число
+#   seqovl         перекрытие sequence в байтах
+#   mode           1 = сегмент с перекрытием, 0 = обычное разбиение
+#   fake           отправлять фейковый ClientHello
+#   fake_sni       имя для фейка
+#   fake_ttl       TTL фейка (малый = не доходит до сервера)
+#   ip_id_zero     обнулять IP identification
+#   pattern        файл паттерна для перекрытия
+
+{
+  "active": "youtube-4k",
+  "profiles": {
+    "youtube-4k": {
+      "description": "YouTube: страницы и видео 4K. Проверенный основной режим.",
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": false,
+      "fake_sni": "",
+      "fake_ttl": 8,
+      "ip_id_zero": true,
+      "pattern": "patterns/tls_google.bin"
+    },
+    "discord": {
+      "description": "Discord: веб-клиент и голос. Проверено 3/3 по TCP.",
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.google.com",
+      "fake_ttl": 8,
+      "ip_id_zero": false,
+      "pattern": "patterns/tls_google.bin"
+    },
+    "universal": {
+      "description": "Максимальный охват: фейк Google + перекрытие. Для всех сразу.",
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.google.com",
+      "fake_ttl": 8,
+      "ip_id_zero": true,
+      "pattern": "patterns/tls_google.bin"
+    },
+    "universal-alt": {
+      "description": "Запасной: фейк под Apple, если Google-фронт стали резать.",
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.apple.com",
+      "fake_ttl": 8,
+      "ip_id_zero": false,
+      "pattern": "patterns/tls_google.bin"
+    },
+    "strong-ttl3": {
+      "description": "Усиленный: фейк с TTL=3 и сброс IP ID. Если фильтр стал сложнее.",
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.google.com",
+      "fake_ttl": 3,
+      "ip_id_zero": true,
+      "pattern": "patterns/tls_google.bin"
+    },
+    "split-only": {
+      "description": "Минимальный: только разбиение без перекрытия и фейка.",
+      "split_pos": "sni",
+      "seqovl": 0,
+      "mode": 0,
+      "fake": false,
+      "fake_sni": "",
+      "fake_ttl": 8,
+      "ip_id_zero": false,
+      "pattern": ""
+    }
+  }
+}

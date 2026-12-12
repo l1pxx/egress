@@ -1,4 +1,4 @@
-﻿# hosts-discord.txt — Discord и голосовые сервисы.
+# hosts-discord.txt — Discord и голосовые сервисы.
 # С 2026-12 Discord блокируется по TCP/443 и голосу (UDP).
 
 discord.com

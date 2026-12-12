@@ -1,0 +1,3658 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace Egress
+{
+    // ══════════════════════════════════════════════════════════
+    //  Палитра
+    // ══════════════════════════════════════════════════════════
+    static class C
+    {
+        public static readonly Color Bg    = Color.FromArgb(16, 16, 20);
+        public static readonly Color Bg2   = Color.FromArgb(23, 23, 29);
+        public static readonly Color Bg3   = Color.FromArgb(31, 31, 39);
+        public static readonly Color Bg4   = Color.FromArgb(42, 42, 53);
+        public static readonly Color Fg    = Color.FromArgb(233, 233, 239);
+        public static readonly Color Dim   = Color.FromArgb(125, 125, 140);
+        public static readonly Color Red   = Color.FromArgb(226, 59, 59);
+        public static readonly Color Green = Color.FromArgb(63, 217, 123);
+        public static readonly Color Line  = Color.FromArgb(44, 44, 56);
+        public static readonly Color Yellow = Color.FromArgb(232, 197, 71);
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Главное окно
+    // ══════════════════════════════════════════════════════════
+    class MainForm : Form
+    {
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+
+        const int WM_NCLBUTTONDOWN = 0xA1;
+        const int HTCAPTION = 2;
+
+        // элементы
+        Panel titleBar;
+        Panel content;
+        PowerButton powerBtn;
+        StatsPanel statsPanel;
+        Label statusLabel;
+        Label domainLabel;
+        Label ruleLabel;
+        Label connLabel;
+        Label uptimeLabel;
+
+        // движок
+        Process engine;
+        DateTime startedAt;
+        int connectionCount = 0;
+        Thread readerThread;
+        bool running = false;
+
+        // лог
+        RichTextBox logBox;
+        Form logForm;
+        Label logCountLabel;
+        Label logStatusLabel;
+        List<string> logLines = new List<string>();
+
+        // окна
+        Form settingsForm;
+
+        string appDir;
+
+        public MainForm()
+        {
+            appDir = Path.GetDirectoryName(Application.ExecutablePath);
+
+            Text = "EGRESS";
+            Width = 360;
+            Height = 580;
+            MinimumSize = new Size(330, 520);
+            StartPosition = FormStartPosition.CenterScreen;
+            BackColor = C.Bg;
+            ForeColor = C.Fg;
+            FormBorderStyle = FormBorderStyle.None;
+            Font = new Font("Segoe UI", 9f);
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.AllPaintingInWmPaint, true);
+
+            BuildTitleBar();
+            BuildContent();
+
+            // таймер обновления
+            var timer = new System.Windows.Forms.Timer();
+            timer.Interval = 1000;
+            timer.Tick += (s, e) => UpdateStats();
+            timer.Start();
+
+            Load += (s, e) =>
+            {
+                LoadStats();
+                LayoutContent();
+                LayoutStats();
+            };
+
+            // перетаскивание
+            titleBar.MouseDown += DragWindow;
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Заголовок
+        // ──────────────────────────────────────────────────
+        void BuildTitleBar()
+        {
+            titleBar = new Panel();
+            titleBar.Dock = DockStyle.Top;
+            titleBar.Height = 40;
+            titleBar.BackColor = C.Bg2;
+            titleBar.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(C.Line))
+                    e.Graphics.DrawLine(pen, 0, titleBar.Height - 1,
+                                        titleBar.Width, titleBar.Height - 1);
+            };
+
+            // логотип
+            var logo = new Label();
+            logo.Text = "E";
+            logo.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            logo.ForeColor = Color.White;
+            logo.BackColor = C.Red;
+            logo.TextAlign = ContentAlignment.MiddleCenter;
+            logo.Size = new Size(26, 26);
+            logo.Location = new Point(12, 7);
+            titleBar.Controls.Add(logo);
+
+            var title = new Label();
+            title.Text = "EGRESS";
+            title.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            title.ForeColor = C.Fg;
+            title.AutoSize = true;
+            title.Location = new Point(46, 12);
+            titleBar.Controls.Add(title);
+
+            // кнопки справа
+            var btnClose = MakeTitleButton("✕", false);
+            btnClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnClose.Click += (s, e) => { StopEngine(); Close(); };
+
+            var btnMin = MakeTitleButton("—", true);
+            btnMin.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnMin.Click += (s, e) => WindowState = FormWindowState.Minimized;
+
+            var btnSettings = MakeTitleButton("⚙", true);
+            btnSettings.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnSettings.Click += (s, e) => OpenSettings();
+
+            var btnLogs = MakeTitleButton("☰", true);
+            btnLogs.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnLogs.Click += (s, e) => OpenLogs();
+
+            titleBar.Controls.Add(btnClose);
+            titleBar.Controls.Add(btnMin);
+            titleBar.Controls.Add(btnSettings);
+            titleBar.Controls.Add(btnLogs);
+
+            titleBar.Resize += (s, e) =>
+            {
+                int right = titleBar.Width - 8;
+                btnClose.Location = new Point(right - 32, 4);
+                right -= 38;
+                btnMin.Location = new Point(right - 32, 4);
+                right -= 38;
+                btnSettings.Location = new Point(right - 32, 4);
+                right -= 38;
+                btnLogs.Location = new Point(right - 32, 4);
+            };
+
+            Controls.Add(titleBar);
+        }
+
+        Button MakeTitleButton(string text, bool normal)
+        {
+            var b = new Button();
+            b.Text = text;
+            b.Size = new Size(32, 32);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.BackColor = C.Bg2;
+            b.ForeColor = C.Dim;
+            b.Font = new Font("Segoe UI", 11f);
+            b.Cursor = Cursors.Hand;
+            b.TabStop = false;
+            b.MouseEnter += (s, e) => { b.ForeColor = C.Fg; b.BackColor = C.Bg3; };
+            b.MouseLeave += (s, e) => { b.ForeColor = C.Dim; b.BackColor = C.Bg2; };
+            return b;
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Содержимое
+        // ──────────────────────────────────────────────────
+        void BuildContent()
+        {
+            content = new Panel();
+            content.Dock = DockStyle.Fill;
+            content.BackColor = C.Bg;
+            Controls.Add(content);
+
+            // большая кнопка по центру
+            powerBtn = new PowerButton();
+            powerBtn.Size = new Size(300, 300);
+            powerBtn.Click += (s, e) => ToggleEngine();
+            content.Controls.Add(powerBtn);
+
+            // статус: только для служебных сообщений (не виден по умолчанию)
+            statusLabel = new Label();
+            statusLabel.Text = "";
+            statusLabel.Visible = false;
+            content.Controls.Add(statusLabel);
+
+            // счётчики внизу
+            // панель с рамкой под счётчики
+            statsPanel = new StatsPanel();
+            content.Controls.Add(statsPanel);
+            statsPanel.BringToFront();
+
+            domainLabel = MakeStatLabel("0", "доменов");
+            ruleLabel = MakeStatLabel("0", "правил");
+            connLabel = MakeStatLabel("0", "соединений");
+
+            statsPanel.Controls.Add(domainLabel);
+            statsPanel.Controls.Add(ruleLabel);
+            statsPanel.Controls.Add(connLabel);
+
+            statsPanel.Resize += (s, e) => LayoutStats();
+
+            content.Resize += (s, e) => LayoutContent();
+        }
+
+        Label MakeStatLabel(string value, string caption)
+        {
+            var l = new Label();
+            l.Text = value + "\n" + caption;
+            l.Font = new Font("Segoe UI", 8f);
+            l.ForeColor = C.Dim;
+            l.AutoSize = false;
+            l.Size = new Size(96, 44);
+            l.TextAlign = ContentAlignment.MiddleCenter;
+            l.BackColor = Color.Transparent;
+            return l;
+        }
+
+        void LayoutContent()
+        {
+            if (content == null || powerBtn == null) return;
+
+            int cx = content.Width / 2;
+            // кнопка ровно по центру контента
+            int cy = content.Height / 2;
+
+            powerBtn.Location = new Point(cx - powerBtn.Width / 2,
+                                          cy - powerBtn.Height / 2);
+
+            if (statusLabel != null)
+            {
+                statusLabel.Width = content.Width;
+                statusLabel.Location = new Point(0, powerBtn.Bottom + 10);
+            }
+
+            // панель счётчиков внизу — по ширине окна с отступами
+            if (statsPanel != null)
+            {
+                int margin = 18;
+                int pw = content.Width - margin * 2;
+                int ph = 66;
+
+                statsPanel.Size = new Size(pw, ph);
+                statsPanel.Location = new Point(margin,
+                                                content.Height - ph - 18);
+                statsPanel.Invalidate();
+                statsPanel.Update();
+            }
+
+            content.Invalidate();
+        }
+
+        void LayoutStats()
+        {
+            if (statsPanel == null || domainLabel == null) return;
+
+            int w = statsPanel.Width / 3;
+            int h = statsPanel.Height;
+
+            domainLabel.Size = new Size(w, h);
+            ruleLabel.Size = new Size(w, h);
+            connLabel.Size = new Size(w, h);
+
+            domainLabel.Location = new Point(0, 0);
+            ruleLabel.Location = new Point(w, 0);
+            connLabel.Location = new Point(w * 2, 0);
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Перетаскивание окна
+        // ──────────────────────────────────────────────────
+        void DragWindow(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+            }
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Движок
+        // ──────────────────────────────────────────────────
+        /// <summary>
+        /// Убивает все egrsplitcore.exe, кроме того, которым управляем мы.
+        /// </summary>
+        void KillOrphanEngines()
+        {
+            try
+            {
+                int myPid = engine != null && !engine.HasExited
+                    ? engine.Id : -1;
+
+                foreach (var p in Process.GetProcessesByName("egrsplitcore"))
+                {
+                    if (p.Id == myPid) continue;
+                    try
+                    {
+                        p.Kill();
+                        p.WaitForExit(2000);
+                        AppendLog("убран старый движок PID " + p.Id);
+                    }
+                    catch { }
+                }
+
+                // ждём, пока драйвер освободит хэндл
+                if (myPid < 0) Thread.Sleep(400);
+            }
+            catch { }
+        }
+
+        void ToggleEngine()
+        {
+            if (running) StopEngine();
+            else StartEngine();
+        }
+
+        void StartEngine()
+        {
+            if (running) return;
+
+            string exe = Path.Combine(appDir, "egrsplitcore.exe");
+            if (!File.Exists(exe))
+            {
+                MessageBox.Show("Не найден egrsplitcore.exe", "EGRESS",
+                                MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+
+            // убираем движки от прошлых запусков, иначе они
+            // перехватывают пакеты и лог молчит
+            KillOrphanEngines();
+
+            try
+            {
+                var psi = new ProcessStartInfo();
+                psi.FileName = exe;
+                psi.Arguments = "--verbose";
+                psi.WorkingDirectory = appDir;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.CreateNoWindow = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+
+                engine = new Process();
+                engine.StartInfo = psi;
+                engine.OutputDataReceived += OnEngineOutput;
+                engine.ErrorDataReceived += OnEngineOutput;
+                engine.EnableRaisingEvents = true;
+                engine.Exited += (s, e) => BeginInvoke(new Action(() =>
+                {
+                    running = false;
+                    powerBtn.Active = false;
+                    
+                }));
+                engine.Start();
+                engine.BeginOutputReadLine();
+                engine.BeginErrorReadLine();
+
+                running = true;
+                startedAt = DateTime.Now;
+                connectionCount = 0;
+
+                powerBtn.Active = true;
+                
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Не удалось запустить движок:\n" + ex.Message,
+                                "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        void StopEngine()
+        {
+            running = false;
+            if (engine != null && !engine.HasExited)
+            {
+                try { engine.Kill(); } catch { }
+                engine = null;
+            }
+            if (powerBtn != null) powerBtn.Active = false;
+        }
+
+        void OnEngineOutput(object sender, DataReceivedEventArgs e)
+        {
+            if (e.Data == null) return;
+            string line = e.Data;
+
+            // считаем соединения
+            if (line.Contains("SNI="))
+                Interlocked.Increment(ref connectionCount);
+
+            lock (logLines)
+            {
+                logLines.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + line);
+                if (logLines.Count > 5000) logLines.RemoveRange(0, 1000);
+            }
+
+            if (logForm != null && !logForm.IsDisposed)
+            {
+                try
+                {
+                    logForm.BeginInvoke(new Action(() => AppendLog(line)));
+                }
+                catch { }
+            }
+        }
+
+        void AppendLog(string line)
+        {
+            if (logBox == null || logBox.IsDisposed) return;
+
+            // автопрокрутка только если пользователь внизу
+            bool atBottom = logBox.SelectionStart >= logBox.TextLength - 3;
+
+            string clean = line.Replace("[egrsplitcore] ", "").Replace("[egrsplitcore]", "");
+            clean = clean.Replace("drop", "").TrimEnd();
+            string full = DateTime.Now.ToString("HH:mm:ss") + "  " + clean;
+            AppendStyled(full);
+
+            // ограничиваем размер
+            if (logBox.TextLength > 400000)
+            {
+                logBox.Select(0, 60000);
+                logBox.SelectedText = "";
+            }
+
+            if (atBottom) logBox.ScrollToCaret();
+
+            // обновляем счётчики
+            if (logCountLabel != null && !logCountLabel.IsDisposed)
+            {
+                int n = 0;
+                lock (logLines) n = logLines.Count;
+                logCountLabel.Text = n + " записей";
+                if (logStatusLabel != null && !logStatusLabel.IsDisposed)
+                    logStatusLabel.Text = "записей: " + n;
+            }
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Статистика
+        // ──────────────────────────────────────────────────
+        void UpdateStats()
+        {
+            if (running && startedAt != default(DateTime))
+            {
+                var t = DateTime.Now - startedAt;
+                powerBtn.TimeText = string.Format("{0}:{1:00}", (int)t.TotalMinutes, t.Seconds);
+            }
+            else
+            {
+                powerBtn.TimeText = "0:00";
+            }
+
+            if (connLabel != null)
+                connLabel.Text = connectionCount + "\nсоединений";
+        }
+
+        void LoadStats()
+        {
+            try
+            {
+                int domains = 0, rules = 0;
+
+                string lists = Path.Combine(appDir, "lists");
+                if (Directory.Exists(lists))
+                {
+                    foreach (var f in Directory.GetFiles(lists, "hosts-*.txt"))
+                    {
+                        try
+                        {
+                            foreach (var l in File.ReadAllLines(f))
+                                if (l.Trim().Length > 0 && !l.TrimStart().StartsWith("#"))
+                                    domains++;
+                        }
+                        catch { }
+                    }
+                }
+
+                string strat = Path.Combine(appDir, "config", "strategies");
+                if (Directory.Exists(strat))
+                    rules = Directory.GetFiles(strat, "*.json").Length;
+
+                if (domainLabel != null) domainLabel.Text = domains + "\nдоменов";
+                if (ruleLabel != null) ruleLabel.Text = rules + "\nправил";
+            }
+            catch { }
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Окна
+        // ──────────────────────────────────────────────────
+        void OpenSettings()
+        {
+            if (settingsForm != null && !settingsForm.IsDisposed)
+            {
+                settingsForm.Activate();
+                return;
+            }
+            settingsForm = new SettingsForm(appDir);
+            settingsForm.Show(this);
+        }
+
+        void OpenLogs()
+        {
+            if (logForm != null && !logForm.IsDisposed)
+            {
+                logForm.Activate();
+                return;
+            }
+
+            logForm = new Form();
+            logForm.Text = "EGRESS — Логи";
+            logForm.Size = new Size(820, 560);
+            logForm.MinimumSize = new Size(600, 400);
+            logForm.StartPosition = FormStartPosition.CenterParent;
+            logForm.BackColor = C.Bg;
+            logForm.ForeColor = C.Fg;
+            logForm.Font = new Font("Segoe UI", 9f);
+            logForm.Icon = this.Icon;
+
+            // ── панель кнопок сверху ──
+            var bar = new Panel();
+            bar.Dock = DockStyle.Top;
+            bar.Height = 46;
+            bar.BackColor = C.Bg2;
+            bar.Padding = new Padding(12, 7, 12, 7);
+            logForm.Controls.Add(bar);
+
+            var title = new Label();
+            title.Text = "Журнал соединений";
+            title.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            title.ForeColor = C.Fg;
+            title.AutoSize = true;
+            title.Location = new Point(12, 13);
+            bar.Controls.Add(title);
+
+            logCountLabel = new Label();
+            var countLabel = logCountLabel;
+            countLabel.Text = "0";
+            countLabel.Font = new Font("Segoe UI", 8.5f);
+            countLabel.ForeColor = C.Dim;
+            countLabel.AutoSize = true;
+            countLabel.Location = new Point(160, 15);
+            bar.Controls.Add(countLabel);
+
+            // кнопки справа
+            var btnCopy = MakeLogButton("копировать", C.Fg);
+            btnCopy.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnCopy.Click += (s, e) =>
+            {
+                try
+                {
+                    if (logBox.TextLength > 0)
+                    {
+                        Clipboard.SetText(logBox.Text);
+                        btnCopy.Text = "скопировано";
+                        var t = new System.Windows.Forms.Timer();
+                        t.Interval = 1400;
+                        t.Tick += (a, b) =>
+                        {
+                            btnCopy.Text = "копировать";
+                            t.Stop(); t.Dispose();
+                        };
+                        t.Start();
+                    }
+                }
+                catch { }
+            };
+
+            var btnClear = MakeLogButton("очистить", C.Dim);
+            btnClear.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnClear.Click += (s, e) =>
+            {
+                logBox.Clear();
+                lock (logLines) logLines.Clear();
+                countLabel.Text = "0";
+            };
+
+            var btnSave = MakeLogButton("сохранить", C.Dim);
+            btnSave.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnSave.Click += (s, e) =>
+            {
+                var dlg = new SaveFileDialog();
+                dlg.Filter = "Текстовый файл (*.txt)|*.txt";
+                dlg.FileName = "egress-log-" +
+                    DateTime.Now.ToString("yyyy-MM-dd-HHmm") + ".txt";
+                if (dlg.ShowDialog(logForm) == DialogResult.OK)
+                {
+                    try { File.WriteAllText(dlg.FileName, logBox.Text, Encoding.UTF8); }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show("Не удалось сохранить:\n" + ex.Message,
+                            "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
+                }
+            };
+
+            bar.Controls.Add(btnCopy);
+            bar.Controls.Add(btnClear);
+            bar.Controls.Add(btnSave);
+
+            // расставляем кнопки справа
+            Action placeButtons = () =>
+            {
+                int right = bar.ClientSize.Width - 12;
+                btnCopy.Location = new Point(right - btnCopy.Width, 8);
+                right -= btnCopy.Width + 8;
+                btnClear.Location = new Point(right - btnClear.Width, 8);
+                right -= btnClear.Width + 8;
+                btnSave.Location = new Point(right - btnSave.Width, 8);
+            };
+
+            bar.Resize += (s, e) => placeButtons();
+            logForm.Shown += (s, e) => placeButtons();
+            placeButtons();
+
+            // ── поле лога ──
+            logBox = new RichTextBox();
+            logBox.Dock = DockStyle.Fill;
+            logBox.BackColor = C.Bg;
+            logBox.ForeColor = C.Fg;
+            logBox.BorderStyle = BorderStyle.None;
+            logBox.ReadOnly = true;
+            logBox.Font = new Font("Consolas", 9.5f);
+            logBox.WordWrap = true;
+            logBox.DetectUrls = false;
+            logBox.HideSelection = false;
+            logBox.Margin = new Padding(0);
+
+            // внутренние отступы
+            var pad = new Panel();
+            pad.Dock = DockStyle.Fill;
+            pad.BackColor = C.Bg;
+            pad.Padding = new Padding(14, 10, 8, 10);
+            pad.Controls.Add(logBox);
+            logForm.Controls.Add(pad);
+
+            // ── строка состояния снизу ──
+            var status = new Panel();
+            status.Dock = DockStyle.Bottom;
+            status.Height = 28;
+            status.BackColor = C.Bg2;
+            logForm.Controls.Add(status);
+
+            logStatusLabel = new Label();
+            var statusText = logStatusLabel;
+            statusText.Text = "готов";
+            statusText.Font = new Font("Segoe UI", 8.5f);
+            statusText.ForeColor = C.Dim;
+            statusText.AutoSize = true;
+            statusText.Location = new Point(12, 6);
+            status.Controls.Add(statusText);
+
+            // ── заполняем историей ──
+            lock (logLines)
+            {
+                foreach (var l in logLines)
+                    AppendStyled(l);
+            }
+            UpdateLogCount(countLabel, statusText);
+
+            logForm.Show(this);
+        }
+
+        Button MakeLogButton(string text, Color fg)
+        {
+            var b = new Button();
+            b.Text = text;
+            b.Size = new Size(96, 28);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 1;
+            b.FlatAppearance.BorderColor = C.Line;
+            b.BackColor = C.Bg3;
+            b.ForeColor = fg;
+            b.Font = new Font("Segoe UI", 8.5f);
+            b.Cursor = Cursors.Hand;
+            b.TabStop = false;
+            b.MouseEnter += (s, e) => b.BackColor = C.Bg4;
+            b.MouseLeave += (s, e) => b.BackColor = C.Bg3;
+            return b;
+        }
+
+        void UpdateLogCount(Label count, Label status)
+        {
+            int n = 0;
+            lock (logLines) n = logLines.Count;
+            if (count != null) count.Text = n + " записей";
+            if (status != null) status.Text = "записей: " + n;
+        }
+
+        /// <summary>Добавляет строку с цветовой подсветкой.</summary>
+        void AppendStyled(string line)
+        {
+            if (logBox == null || logBox.IsDisposed) return;
+
+            Color col = C.Dim;
+            if (line.Contains("SNI=")) col = C.Fg;
+            else if (line.Contains("ошибк") || line.Contains("ОШИБК")) col = C.Red;
+            else if (line.Contains("загружен") || line.Contains("загружено")) col = C.Green;
+
+            logBox.SelectionStart = logBox.TextLength;
+            logBox.SelectionLength = 0;
+            logBox.SelectionColor = col;
+            logBox.AppendText(line + "\n");
+            logBox.SelectionColor = logBox.ForeColor;
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutContent();
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            // Крестик НЕ останавливает движок — он продолжает работать.
+            // Остановка только кнопкой ВЫКЛ или при старте (чистка сирот).
+            base.OnFormClosing(e);
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Кнопка питания
+    // ══════════════════════════════════════════════════════════
+    class PowerButton : Control
+    {
+        bool active = false;
+        string timeText = "0:00";
+
+        // анимация
+        System.Windows.Forms.Timer animTimer;
+        float pulse = 0f;           // фаза пульсации 0..1
+        float glowLevel = 0f;       // плавное появление свечения 0..1
+        float targetGlow = 0f;
+        float pressScale = 1f;      // сжатие при нажатии
+
+        public bool Active
+        {
+            get { return active; }
+            set
+            {
+                active = value;
+                targetGlow = value ? 1f : 0f;
+                Invalidate();
+            }
+        }
+
+        public string TimeText
+        {
+            get { return timeText; }
+            set { timeText = value; Invalidate(); }
+        }
+
+        public PowerButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint |
+                     ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = C.Bg;
+            Cursor = Cursors.Hand;
+            Size = new Size(220, 220);
+
+            // анимация: 30 кадров в секунду
+            animTimer = new System.Windows.Forms.Timer();
+            animTimer.Interval = 33;
+            animTimer.Tick += (s, e) => Tick();
+            animTimer.Start();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            using (var bg = new SolidBrush(BackColor))
+                g.FillRectangle(bg, ClientRectangle);
+
+            float scale = pressScale;
+            float wave = active ? (float)(Math.Sin(pulse * Math.PI * 2) * 0.5 + 0.5) : 0f;
+            Color accent = BlendColor(C.Red, C.Green, glowLevel);
+            Color faint = Color.FromArgb(70, accent);
+            Color veryFaint = Color.FromArgb(35, accent);
+
+            int cx = Width / 2;
+            int cy = Height / 2;
+            int baseR = (int)((Width / 2 - 24) * scale);
+
+            // ═══ 1. ВНЕШНИЕ ОРБИТАЛЬНЫЕ ДУГИ ═══
+            // вращаются при включении
+            float rot1 = active ? pulse * 360f : 0f;
+            float rot2 = active ? -pulse * 240f : 0f;
+
+            int r1 = baseR;
+            using (var pen = new Pen(faint, 2f))
+            {
+                var rect = new Rectangle(cx - r1, cy - r1, r1 * 2, r1 * 2);
+                // 4 дуги по 60°
+                for (int i = 0; i < 4; i++)
+                    g.DrawArc(pen, rect, rot1 + i * 90f + 15f, 55f);
+            }
+
+            int r2 = baseR - 10;
+            using (var pen = new Pen(veryFaint, 2f))
+            {
+                var rect = new Rectangle(cx - r2, cy - r2, r2 * 2, r2 * 2);
+                for (int i = 0; i < 3; i++)
+                    g.DrawArc(pen, rect, rot2 + i * 120f + 20f, 70f);
+            }
+
+            // ═══ 2. ШКАЛА-РИСКИ ═══
+            int rTicks = baseR - 22;
+            float tickAlpha = active ? (0.35f + 0.25f * wave) : 0.25f;
+            using (var pen = new Pen(Color.FromArgb((int)(255 * tickAlpha), accent), 1.5f))
+            {
+                for (int i = 0; i < 72; i++)
+                {
+                    float a = (float)(i * Math.PI * 2 / 72);
+                    bool major = (i % 6 == 0);
+                    int len = major ? 9 : 5;
+                    float x1 = cx + (float)Math.Cos(a) * (rTicks - len);
+                    float y1 = cy + (float)Math.Sin(a) * (rTicks - len);
+                    float x2 = cx + (float)Math.Cos(a) * rTicks;
+                    float y2 = cy + (float)Math.Sin(a) * rTicks;
+                    g.DrawLine(pen, x1, y1, x2, y2);
+                }
+            }
+
+            // ═══ 3. СВЕЧЕНИЕ ═══
+            int rMain = baseR - 40;
+            int glowInt = (int)(glowLevel * 7);
+            for (int i = glowInt; i >= 1; i--)
+            {
+                int alpha = (int)((2 + i * 3) * (0.6f + 0.4f * wave));
+                if (alpha > 55) alpha = 55;
+                if (alpha < 1) continue;
+                using (var glow = new Pen(Color.FromArgb(alpha, accent), i * 2f))
+                {
+                    var r = new Rectangle(cx - rMain - i, cy - rMain - i,
+                                          (rMain + i) * 2, (rMain + i) * 2);
+                    g.DrawEllipse(glow, r);
+                }
+            }
+
+            // ═══ 4. ЗАЛИВКА КРУГА ═══
+            var mainRect = new Rectangle(cx - rMain, cy - rMain, rMain * 2, rMain * 2);
+            Color fillTop = active
+                ? Color.FromArgb(26, 52, 40)
+                : Color.FromArgb(52, 26, 26);
+            using (var path = new GraphicsPath())
+            {
+                path.AddEllipse(mainRect);
+                using (var brush = new LinearGradientBrush(mainRect, fillTop, C.Bg, 70f))
+                    g.FillPath(brush, path);
+            }
+
+            // ═══ 5. ОСНОВНОЕ КОЛЬЦО ═══
+            float ringW = 3.5f + glowLevel * 1.5f + wave * 1f;
+            using (var pen = new Pen(accent, ringW))
+                g.DrawEllipse(pen, mainRect);
+
+            // тонкое внутреннее кольцо
+            var innerRect = new Rectangle(cx - rMain + 9, cy - rMain + 9,
+                                          (rMain - 9) * 2, (rMain - 9) * 2);
+            using (var pen = new Pen(veryFaint, 1f))
+                g.DrawEllipse(pen, innerRect);
+
+            // ═══ 6. ТЕКСТ ═══
+            var sf = new StringFormat();
+            sf.Alignment = StringAlignment.Center;
+            sf.LineAlignment = StringAlignment.Center;
+
+            // ═══ ИКОНКА ПИТАНИЯ ═══
+            int iconSize = 54;
+            int iconY = cy - iconSize / 2 - 14;
+            DrawPowerIcon(g, cx, iconY, iconSize, accent, active);
+
+            // ═══ ВРЕМЯ ═══
+            using (var f2 = new Font("Segoe UI", 15f))
+            using (var b2 = new SolidBrush(Color.FromArgb(210, accent)))
+            {
+                g.DrawString(timeText, f2, b2,
+                    new Rectangle(0, iconY + iconSize + 4, Width, 26), sf);
+            }
+        }
+
+        /// <summary>Значок питания: круг с разрывом сверху + вертикальная черта.</summary>
+        static void DrawPowerIcon(Graphics g, int cx, int top, int size,
+                                  Color color, bool on)
+        {
+            float cxF = cx;
+            float cyF = top + size / 2f;
+            float r = size / 2f - 4;
+
+            var rect = new RectangleF(cxF - r, cyF - r, r * 2, r * 2);
+
+            // кольцо с разрывом сверху (от -55° до 235°)
+            using (var pen = new Pen(color, size * 0.11f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                // StartAngle измеряется от 3 часов по часовой
+                g.DrawArc(pen, rect, -55f, 290f);
+            }
+
+            // вертикальная черта сверху
+            float lineW = size * 0.11f;
+            float lineTop = cyF - r * 1.02f;
+            float lineBot = cyF - r * 0.15f;
+            using (var pen = new Pen(color, lineW))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                g.DrawLine(pen, cxF, lineTop, cxF, lineBot);
+            }
+
+            // при включении — точка в центре
+            if (on)
+            {
+                float dotR = size * 0.06f;
+                using (var b = new SolidBrush(Color.FromArgb(120, color)))
+                    g.FillEllipse(b, cxF - dotR, cyF - dotR, dotR * 2, dotR * 2);
+            }
+        }
+
+        static Color BlendColor(Color from, Color to, float t)
+        {
+            if (t < 0f) t = 0f;
+            if (t > 1f) t = 1f;
+            return Color.FromArgb(
+                (int)(from.R + (to.R - from.R) * t),
+                (int)(from.G + (to.G - from.G) * t),
+                (int)(from.B + (to.B - from.B) * t));
+        }
+
+        void Tick()
+        {
+            bool need = false;
+
+            // пульсация — только когда включено
+            if (active)
+            {
+                pulse += 0.022f;
+                if (pulse > 1f) pulse -= 1f;
+                need = true;
+            }
+
+            // плавное свечение
+            if (Math.Abs(glowLevel - targetGlow) > 0.01f)
+            {
+                glowLevel += (targetGlow - glowLevel) * 0.18f;
+                need = true;
+            }
+            else if (glowLevel != targetGlow)
+            {
+                glowLevel = targetGlow;
+                need = true;
+            }
+
+            // сжатие при нажатии
+            if (Math.Abs(pressScale - 1f) > 0.005f)
+            {
+                pressScale += (1f - pressScale) * 0.25f;
+                need = true;
+            }
+            else if (pressScale != 1f)
+            {
+                pressScale = 1f;
+                need = true;
+            }
+
+            if (need) Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            pressScale = 0.94f;
+            Invalidate();
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            pressScale = 1f;
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            Invalidate();
+        }
+    }
+
+
+    // ══════════════════════════════════════════════════════════
+    //  Современная кнопка
+    // ══════════════════════════════════════════════════════════
+    class FlatButton : Control
+    {
+        public bool Primary = false;
+        bool hover = false;
+        bool down = false;
+
+        public FlatButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint |
+                     ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = C.Bg;
+            Cursor = Cursors.Hand;
+            Size = new Size(120, 34);
+            Font = new Font("Segoe UI", 9f);
+            ForeColor = C.Fg;
+            Text = "кнопка";
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            base.OnTextChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            base.OnEnabledChanged(e);
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            hover = true; Invalidate();
+        }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            hover = false; down = false; Invalidate();
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            down = true; Invalidate();
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            down = false; Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            Color bg, fg;
+            if (Primary)
+            {
+                bg = down ? Color.FromArgb(200, 48, 48)
+                          : (hover ? Color.FromArgb(245, 75, 75) : C.Red);
+                fg = Color.White;
+            }
+            else
+            {
+                bg = down ? C.Bg4 : (hover ? C.Bg4 : C.Bg3);
+                fg = hover ? C.Fg : Color.FromArgb(220, C.Fg);
+            }
+
+            var rc = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = RR(rc, 6))
+            {
+                using (var b = new SolidBrush(bg))
+                    g.FillPath(b, path);
+
+                if (!Primary)
+                    using (var p = new Pen(C.Line, 1f))
+                        g.DrawPath(p, path);
+            }
+
+            using (var f = new Font(Font.FontFamily, Font.Size, Font.Style))
+            using (var b = new SolidBrush(fg))
+            using (var sf = new StringFormat())
+            {
+                sf.Alignment = StringAlignment.Center;
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(Text, f, b, rc, sf);
+            }
+        }
+
+        internal static GraphicsPath RR(Rectangle r, int rad)
+        {
+            var p = new GraphicsPath();
+            int d = rad * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+
+    // ══════════════════════════════════════════════════════════
+    //  Поле ввода с рамкой
+    // ══════════════════════════════════════════════════════════
+    class NiceBox : Panel
+    {
+        public TextBox Inner;
+        bool focus = false;
+        bool hover = false;
+
+        public NiceBox(bool multiline)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = C.Bg;
+
+            Inner = new TextBox();
+            Inner.BorderStyle = BorderStyle.None;
+            Inner.BackColor = C.Bg3;
+            Inner.ForeColor = C.Fg;
+            Inner.Font = new Font("Consolas", 10f);
+            Inner.Multiline = multiline;
+            if (multiline)
+            {
+                Inner.ScrollBars = ScrollBars.Vertical;
+                Inner.AcceptsReturn = true;
+            }
+            Controls.Add(Inner);
+
+            Inner.GotFocus += (s, e) => { focus = true; Invalidate(); };
+            Inner.LostFocus += (s, e) => { focus = false; Invalidate(); };
+            Inner.MouseEnter += (s, e) => { hover = true; Invalidate(); };
+            Inner.MouseLeave += (s, e) => { hover = false; Invalidate(); };
+        }
+
+        public override string Text
+        {
+            get { return Inner.Text; }
+            set { Inner.Text = value; }
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            LayoutInner();
+        }
+
+        protected override void OnControlAdded(ControlEventArgs e)
+        {
+            base.OnControlAdded(e);
+            LayoutInner();
+        }
+
+        void LayoutInner()
+        {
+            if (Inner == null) return;
+            int pad = 9;
+            // у многострочного поля верхний отступ больше —
+            // иначе первая строка прилипает к рамке
+            int top = Inner.Multiline ? pad + 3 : pad + 2;
+            Inner.Bounds = new Rectangle(pad, top,
+                Math.Max(10, Width - pad * 2),
+                Math.Max(10, Height - top - pad));
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            using (var b = new SolidBrush(C.Bg))
+                e.Graphics.FillRectangle(b, ClientRectangle);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var rc = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = FlatButton.RR(rc, 6))
+            {
+                using (var b = new SolidBrush(C.Bg3))
+                    g.FillPath(b, path);
+
+                Color bc = focus ? C.Red : (hover ? C.Dim : C.Line);
+                float bw = focus ? 1.6f : 1f;
+
+                using (var p = new Pen(bc, bw))
+                    g.DrawPath(p, path);
+            }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Карточка
+    // ══════════════════════════════════════════════════════════
+    class CardPanel : Panel
+    {
+        public CardPanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = C.Bg;
+        }
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            using (var b = new SolidBrush(C.Bg))
+                e.Graphics.FillRectangle(b, ClientRectangle);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rc = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = FlatButton.RR(rc, 10))
+            {
+                using (var b = new SolidBrush(C.Bg2))
+                    g.FillPath(b, path);
+                using (var p = new Pen(C.Line, 1f))
+                    g.DrawPath(p, path);
+            }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Поле ввода в стиле приложения
+    // ══════════════════════════════════════════════════════════
+    class DarkBox : Control
+    {
+        public string Value = "";
+        bool hover = false;
+
+        public DarkBox()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint, true);
+            BackColor = C.Bg;
+            Font = new Font("Segoe UI", 9.5f);
+            ForeColor = C.Fg;
+            Size = new Size(240, 34);
+            Cursor = Cursors.IBeam;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        { base.OnMouseEnter(e); hover = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e)
+        { base.OnMouseLeave(e); hover = false; Invalidate(); }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            using (var b = new SolidBrush(C.Bg))
+                e.Graphics.FillRectangle(b, ClientRectangle);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var rc = new Rectangle(0, 0, Width - 1, Height - 1);
+            using (var path = FlatButton.RR(rc, 6))
+            {
+                using (var b = new SolidBrush(C.Bg3))
+                    g.FillPath(b, path);
+                using (var p = new Pen(hover ? C.Dim : C.Line, 1f))
+                    g.DrawPath(p, path);
+            }
+            using (var b = new SolidBrush(ForeColor))
+            using (var sf = new StringFormat())
+            {
+                sf.LineAlignment = StringAlignment.Center;
+                g.DrawString(Value, Font, b, new Rectangle(12, 0, Width - 24, Height), sf);
+            }
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Панель статистики
+    // ══════════════════════════════════════════════════════════
+    class StatsPanel : Panel
+    {
+        public StatsPanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = C.Bg;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            // фон родителя (окна)
+            using (var b = new SolidBrush(BackColor))
+                e.Graphics.FillRectangle(b, ClientRectangle);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            var rect = new Rectangle(0, 0, Width - 1, Height - 1);
+
+            // фон панели
+            using (var path = RoundRect(rect, 10))
+            using (var brush = new SolidBrush(C.Bg2))
+                g.FillPath(brush, path);
+
+            // рамка
+            using (var path = RoundRect(rect, 10))
+            using (var pen = new Pen(C.Line, 1f))
+                g.DrawPath(pen, path);
+
+            // разделители между колонками
+            int w = Width / 3;
+            using (var pen = new Pen(Color.FromArgb(50, C.Line), 1f))
+            {
+                g.DrawLine(pen, w, 12, w, Height - 12);
+                g.DrawLine(pen, w * 2, 12, w * 2, Height - 12);
+            }
+        }
+
+        static GraphicsPath RoundRect(Rectangle r, int radius)
+        {
+            var path = new GraphicsPath();
+            int d = radius * 2;
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Настройки
+    // ══════════════════════════════════════════════════════════
+    class SettingsForm : Form
+    {
+        string appDir;
+        Panel body;
+        Panel flow;
+        NavPanel nav;
+        FlatButton fixBtn;
+        bool fixWired = false;
+        int currentSection = 0;
+
+        static readonly string[] Sections = {
+            "Основные", "Сервисы", "Диагностика", "Списки", "Подбор", "О программе"
+        };
+
+        public SettingsForm(string dir)
+        {
+            appDir = dir;
+
+            Text = "EGRESS — Настройки";
+            Size = new Size(740, 960);
+            MinimumSize = new Size(680, 600);
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = C.Bg;
+            ForeColor = C.Fg;
+            Font = new Font("Segoe UI", 9f);
+            DoubleBuffered = true;
+
+            // ── меню слева ──
+            nav = new NavPanel();
+            nav.Sections = Sections;
+            nav.Selected = 0;
+            nav.SelectionChanged += (idx) =>
+            {
+                currentSection = idx;
+                ShowSection(idx);
+            };
+            Controls.Add(nav);
+
+            // ── содержимое ──
+            body = new Panel();
+            body.BackColor = C.Bg;
+            Controls.Add(body);
+
+            // позиции задаём вручную
+            DoLayout();
+            Resize += (s, e) => DoLayout();
+        }
+
+        void DoLayout()
+        {
+            const int navW = 176;
+            int w = ClientSize.Width;
+            int h = ClientSize.Height;
+
+            if (nav != null)
+                nav.Bounds = new Rectangle(0, 0, navW, h);
+
+            if (body != null)
+            {
+                body.Bounds = new Rectangle(navW, 0, Math.Max(10, w - navW), h);
+                LayoutBody();
+            }
+
+            ShowSection(0);
+        }
+
+        // ─────────────────────────────────────────
+        //  Разделы
+        // ─────────────────────────────────────────
+        void LayoutBody()
+        {
+            if (body == null || flow == null) return;
+            // контентная область body с отступами
+            flow.Bounds = new Rectangle(26, 18,
+                Math.Max(10, body.ClientSize.Width - 52),
+                Math.Max(10, body.ClientSize.Height - 36));
+        }
+
+        void ShowSection(int idx)
+        {
+            body.Controls.Clear();
+
+            flow = new Panel();
+            flow.BackColor = C.Bg;
+            body.Controls.Add(flow);
+            LayoutBody();
+
+            switch (idx)
+            {
+                case 0: BuildGeneral(); break;
+                case 1: BuildServices(); break;
+                case 2: BuildDiagnostics(); break;
+                case 3: BuildLists(); break;
+                case 4: BuildPicker(); break;
+                case 5: BuildAbout(); break;
+            }
+        }
+
+        int LayoutWidth
+        {
+            get { return (flow != null ? flow.ClientSize.Width : body.ClientSize.Width) - 4; }
+        }
+
+        int FlowHeight
+        {
+            get { return flow != null ? flow.ClientSize.Height : body.ClientSize.Height; }
+        }
+
+        Label AddTitle(string text, ref int y)
+        {
+            // отступ сверху между блоками
+            if (y > 0) y += 14;
+
+            var l = new Label();
+            l.Text = text.ToUpper();
+            l.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            l.ForeColor = Color.FromArgb(150, 150, 168);
+            l.AutoSize = true;
+            l.Location = new Point(0, y);
+            flow.Controls.Add(l);
+            y += 24;
+            return l;
+        }
+
+        Label AddText(string text, ref int y, Color? color = null)
+        {
+            var l = new Label();
+            l.Text = text;
+            l.Font = new Font("Segoe UI", 9f);
+            l.ForeColor = color ?? C.Dim;
+            l.AutoSize = false;
+            l.Width = LayoutWidth;
+            l.Height = 20;
+            l.Location = new Point(0, y);
+            flow.Controls.Add(l);
+            y += 22;
+            return l;
+        }
+
+        FlatButton MakeButton(string text, bool primary)
+        {
+            var b = new FlatButton();
+            b.Text = text;
+            b.Primary = primary;
+            b.Size = new Size(primary ? 132 : 112, 34);
+            return b;
+        }
+
+        ComboBox MakeCombo(string[] items)
+        {
+            var c = new ComboBox();
+            c.DropDownStyle = ComboBoxStyle.DropDownList;
+            c.BackColor = C.Bg3;
+            c.ForeColor = C.Fg;
+            c.FlatStyle = FlatStyle.Flat;
+            c.Width = 240;
+            c.Items.AddRange(items);
+            c.SelectedIndex = 0;
+            return c;
+        }
+
+        CheckBox MakeCheck(string text)
+        {
+            var c = new CheckBox();
+            c.Text = text;
+            c.ForeColor = C.Fg;
+            c.AutoSize = true;
+            c.FlatStyle = FlatStyle.Flat;
+            return c;
+        }
+
+        // ─────────────────────────────────────────
+        //  Основные
+        // ─────────────────────────────────────────
+        CardPanel MakeCard(int x, int y, int w, int h)
+        {
+            var c = new CardPanel();
+            c.Bounds = new Rectangle(x, y, w, h);
+            flow.Controls.Add(c);
+            return c;
+        }
+
+        void BuildGeneral()
+        {
+            int y = 0;
+
+            // ── SNI ──
+            AddTitle("ФЕЙКОВЫЙ SNI", ref y);
+            AddText("Подставной домен для поддельных пакетов", ref y);
+            y += 6;
+
+            var combo = MakeCombo(new string[] {
+                "www.google.com", "cloudflare.com", "apple.com",
+                "microsoft.com", "github.com", "yandex.ru", "ya.ru"
+            });
+            combo.Location = new Point(0, y);
+            combo.Width = 240;
+            flow.Controls.Add(combo);
+
+            var btnCheck = MakeButton("Проверить", false);
+            btnCheck.Location = new Point(250, y - 1);
+            var sniInfo = new Label();
+            sniInfo.Text = "";
+            sniInfo.ForeColor = C.Green;
+            sniInfo.AutoSize = true;
+            sniInfo.Location = new Point(btnCheck.Right + 10, y + 8);
+            flow.Controls.Add(sniInfo);
+            btnCheck.Click += (s, e) =>
+            {
+                sniInfo.Text = "";
+                btnCheck.Enabled = false;
+                string sni = combo.SelectedItem.ToString();
+                var th = new Thread(() =>
+                {
+                    string r = CheckHostTls(sni);
+                    try
+                    {
+                        btnCheck.BeginInvoke(new Action(() =>
+                        {
+                            if (r.StartsWith("OK"))
+                            {
+                                sniInfo.ForeColor = C.Green;
+                                sniInfo.Text = "✓ " + r;
+                            }
+                            else
+                            {
+                                sniInfo.ForeColor = C.Red;
+                                sniInfo.Text = "✗ " + r;
+                            }
+                            btnCheck.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+            flow.Controls.Add(btnCheck);
+            y += 48;
+
+            // ── Автозапуск ──
+            AddTitle("АВТОЗАПУСК", ref y);
+            var chk = new CheckBox();
+            chk.Text = "запускать при входе в Windows";
+            chk.ForeColor = C.Fg;
+            chk.AutoSize = true;
+            chk.FlatStyle = FlatStyle.Flat;
+            chk.Location = new Point(0, y);
+            chk.Checked = TaskExists();
+            flow.Controls.Add(chk);
+
+            var autoInfo = new Label();
+            autoInfo.Text = chk.Checked ? "задача создана" : "задача не создана";
+            autoInfo.ForeColor = C.Dim;
+            autoInfo.AutoSize = true;
+            autoInfo.Location = new Point(240, y + 2);
+            flow.Controls.Add(autoInfo);
+
+            chk.CheckedChanged += (s, e) =>
+            {
+                bool ok = chk.Checked ? CreateTask() : DeleteTask();
+                autoInfo.Text = ok
+                    ? (chk.Checked ? "задача создана" : "задача удалена")
+                    : "нужны права администратора";
+                autoInfo.ForeColor = ok ? C.Dim : C.Red;
+            };
+            y += 44;
+
+            // ── Параметры движка ──
+            AddTitle("ПАРАМЕТРЫ ДВИЖКА", ref y);
+            y += 4;
+
+            // сетка: 4 колонки по 110 px
+            int colW = 110;
+            int colH = 56;
+
+            paramBoxes.Clear();
+
+            // строка 1: TCP
+            AddParamAt("TTL фейка",   "fake_ttl",     0 * colW, y);
+            AddParamAt("Повторов",    "fake_repeats", 1 * colW, y);
+            AddParamAt("AutoTTL",     "fake_autottl", 2 * colW, y);
+            AddParamAt("Cutoff",      "fake_cutoff",  3 * colW, y);
+            y += colH;
+
+            // строка 2: UDP
+            AddParamAt("UDP повторов", "udp_repeats", 0 * colW, y);
+            AddParamAt("UDP AutoTTL",  "udp_autottl", 1 * colW, y);
+            AddParamAt("UDP cutoff",   "udp_cutoff",  2 * colW, y);
+            y += colH;
+
+            // порты голоса
+            var portsLabel = new Label();
+            portsLabel.Text = "Порты голоса";
+            portsLabel.ForeColor = C.Dim;
+            portsLabel.Font = new Font("Segoe UI", 8.5f);
+            portsLabel.AutoSize = true;
+            portsLabel.Location = new Point(0, y);
+            flow.Controls.Add(portsLabel);
+            y += 20;
+
+            var portsBox = new NiceBox(false);
+            portsBox.Size = new Size(Math.Min(LayoutWidth - 20, 520), 34);
+            portsBox.Location = new Point(0, y);
+            portsBox.Text = LoadPorts();
+            flow.Controls.Add(portsBox);
+            y += 42;
+
+            var btnSave = MakeButton("Сохранить", true);
+            btnSave.Location = new Point(0, y);
+            var saveInfo = new Label();
+            saveInfo.Text = "";
+            saveInfo.ForeColor = C.Green;
+            saveInfo.AutoSize = true;
+            saveInfo.Location = new Point(150, y + 8);
+            flow.Controls.Add(saveInfo);
+
+            btnSave.Click += (s, e) =>
+            {
+                bool ok = SaveEngine(portsBox.Text);
+                saveInfo.ForeColor = ok ? C.Green : C.Red;
+                saveInfo.Text = ok ? "сохранено (Стоп → Старт)" : "ошибка записи";
+            };
+            flow.Controls.Add(btnSave);
+            y += 48;
+
+            // ── hosts ──
+            AddTitle("ПОДМЕНА АДРЕСОВ (HOSTS)", ref y);
+            AddText("Домены, которым Windows подставляет другой адрес", ref y);
+            y += 4;
+
+            var hostsBox = new NiceBox(true);
+            hostsBox.Size = new Size(Math.Min(LayoutWidth - 20, 520), 100);
+            hostsBox.Location = new Point(0, y);
+            hostsBox.Text = LoadHostsRules();
+            flow.Controls.Add(hostsBox);
+            y += 108;
+
+            var btnHosts = MakeButton("Применить", false);
+            btnHosts.Location = new Point(0, y);
+            var btnHostsOff = MakeButton("Убрать", false);
+            btnHostsOff.Location = new Point(122, y);
+            var hostsInfo = new Label();
+            hostsInfo.Text = HostsApplied() ? "применено" : "не применено";
+            hostsInfo.ForeColor = C.Dim;
+            hostsInfo.AutoSize = true;
+            hostsInfo.Location = new Point(260, y + 10);
+            flow.Controls.Add(hostsInfo);
+
+            btnHosts.Click += (s, e) =>
+            {
+                bool ok = ApplyHosts();
+                hostsInfo.Text = ok ? "применено" : "нужны права администратора";
+                hostsInfo.ForeColor = ok ? C.Green : C.Red;
+            };
+            btnHostsOff.Click += (s, e) =>
+            {
+                bool ok = RemoveHosts();
+                hostsInfo.Text = ok ? "убрано" : "ошибка";
+                hostsInfo.ForeColor = ok ? C.Dim : C.Red;
+            };
+            flow.Controls.Add(btnHosts);
+            flow.Controls.Add(btnHostsOff);
+            y += 48;
+
+            // ── Сертификаты ──
+            AddTitle("СЕРТИФИКАТЫ", ref y);
+            AddText("Промежуточные сертификаты Let's Encrypt", ref y);
+            y += 6;
+
+            var certInfo = new Label();
+            certInfo.Text = CertsStatus();
+            certInfo.ForeColor = C.Fg;
+            certInfo.AutoSize = true;
+            certInfo.Location = new Point(0, y);
+            flow.Controls.Add(certInfo);
+            y += 26;
+
+            var btnCerts = MakeButton("Установить недостающие", false);
+            btnCerts.Width = 180;
+            btnCerts.Location = new Point(0, y);
+            btnCerts.Click += (s, e) =>
+            {
+                bool ok = InstallCerts();
+                certInfo.Text = CertsStatus();
+                if (!ok) certInfo.ForeColor = C.Red;
+            };
+            flow.Controls.Add(btnCerts);
+            y += 48;
+
+            // ── Программа ──
+            AddTitle("ПРОГРАММА", ref y);
+            AddText("EGRESS 1.0", ref y);
+            AddText("Папка: " + appDir, ref y);
+        }
+
+        // поля параметров движка
+        System.Collections.Generic.Dictionary<string, NiceBox> paramBoxes =
+            new System.Collections.Generic.Dictionary<string, NiceBox>();
+
+        void AddParamAt(string label, string key, int x, int y)
+        {
+            var l = new Label();
+            l.Text = label;
+            l.ForeColor = C.Dim;
+            l.Font = new Font("Segoe UI", 8.5f);
+            l.AutoSize = true;
+            l.Location = new Point(x, y);
+            flow.Controls.Add(l);
+
+            var nb = new NiceBox(false);
+            nb.Size = new Size(92, 34);
+            nb.Location = new Point(x, y + 18);
+            nb.Text = ReadEngineValue(key);
+            flow.Controls.Add(nb);
+            paramBoxes[key] = nb;
+        }
+
+        // ─────────────────────────────────────────
+        //  Работа с engine.json (простой разбор)
+        // ─────────────────────────────────────────
+        string EnginePath
+        {
+            get { return Path.Combine(appDir, "config", "engine.json"); }
+        }
+
+        string EngineText
+        {
+            get
+            {
+                try { return File.ReadAllText(EnginePath, Encoding.UTF8); }
+                catch { return ""; }
+            }
+        }
+
+        /// <summary>
+        /// Читает значение из engine.json.
+        /// Ключ имеет вид "tcp.ttl" или "fake.repeats" или "udp.cutoff".
+        /// </summary>
+        string ReadEngineValue(string key)
+        {
+            try
+            {
+                string t = EngineText;
+                if (t.Length == 0) return "";
+
+                // разбиваем на секцию и поле
+                string section = "";
+                string field = key;
+
+                if (key.StartsWith("fake_"))
+                {
+                    section = "fake";
+                    field = key.Substring(5);
+                }
+                else if (key.StartsWith("udp_"))
+                {
+                    section = "udp";
+                    field = key.Substring(4);
+                }
+                else if (key.StartsWith("tcp_"))
+                {
+                    section = "tcp";
+                    field = key.Substring(4);
+                }
+
+                // ищем секцию
+                string scope = t;
+                if (section.Length > 0)
+                {
+                    int si = t.IndexOf("\"" + section + "\"");
+                    if (si < 0) return "";
+
+                    int open = t.IndexOf('{', si);
+                    if (open < 0) return "";
+
+                    int close = FindMatching(t, open);
+                    if (close < 0) return "";
+
+                    scope = t.Substring(open, close - open);
+                }
+
+                // ищем поле
+                string pat = "\"" + field + "\"\\s*:\\s*(-?\\d+)";
+                var m = System.Text.RegularExpressions.Regex.Match(scope, pat);
+
+                if (m.Success) return m.Groups[1].Value;
+
+                return "";
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    File.AppendAllText(Path.Combine(appDir, "settings-debug.log"),
+                        "ReadEngineValue(" + key + ") ошибка: " + ex.Message + "\n");
+                }
+                catch { }
+                return "";
+            }
+        }
+
+        static int FindMatching(string s, int open)
+        {
+            int depth = 0;
+            bool str = false;
+            for (int i = open; i < s.Length; i++)
+            {
+                char c = s[i];
+                if (c == '"' ) { if (i == 0 || s[i-1] != '\\') str = !str; continue; }
+                if (str) continue;
+                if (c == '{') depth++;
+                else if (c == '}')
+                {
+                    depth--;
+                    if (depth == 0) return i;
+                }
+            }
+            return -1;
+        }
+
+        string LoadPorts()
+        {
+            try
+            {
+                string t = EngineText;
+                // собираем все from-to из массива ports
+                var ms = System.Text.RegularExpressions.Regex.Matches(
+                    t, "\"from\"\\s*:\\s*(\\d+)\\s*,\\s*\"to\"\\s*:\\s*(\\d+)");
+                var parts = new System.Collections.Generic.List<string>();
+                foreach (System.Text.RegularExpressions.Match m in ms)
+                    parts.Add(m.Groups[1].Value + "-" + m.Groups[2].Value);
+                return string.Join(", ", parts.ToArray());
+            }
+            catch { return ""; }
+        }
+
+        bool SaveEngine(string ports)
+        {
+            try
+            {
+                string t = EngineText;
+                foreach (var kv in paramBoxes)
+                {
+                    string key = kv.Key;
+                    string val = kv.Value.Text.Trim();
+                    if (val.Length == 0) continue;
+
+                    string section = "";
+                    string field = key;
+                    if (key.StartsWith("fake_")) { section = "fake"; field = key.Substring(5); }
+                    else if (key.StartsWith("udp_")) { section = "udp"; field = key.Substring(4); }
+                    else if (key.StartsWith("tcp_")) { section = "tcp"; field = key.Substring(4); }
+
+                    // заменяем только внутри нужной секции
+                    int si = section.Length > 0 ? t.IndexOf("\"" + section + "\"") : 0;
+                    if (si < 0) continue;
+                    int open = t.IndexOf('{', si);
+                    if (open < 0) continue;
+                    int close = FindMatching(t, open);
+                    if (close < 0) continue;
+
+                    string scope = t.Substring(open, close - open);
+                    string newScope = System.Text.RegularExpressions.Regex.Replace(
+                        scope, "\"" + field + "\"\\s*:\\s*-?\\d+",
+                        "\"" + field + "\": " + val);
+
+                    t = t.Substring(0, open) + newScope + t.Substring(close);
+                }
+                File.WriteAllText(EnginePath, t, new UTF8Encoding(false));
+                return true;
+            }
+            catch { return false; }
+        }
+
+        string LoadHostsRules()
+        {
+            try
+            {
+                string p = Path.Combine(appDir, "config", "hosts-fix.txt");
+                if (!File.Exists(p)) return "";
+
+                var sb = new StringBuilder();
+                foreach (var l in File.ReadAllLines(p))
+                    if (l.Trim().Length > 0 && !l.TrimStart().StartsWith("#"))
+                        sb.AppendLine(l.Trim());
+                return sb.ToString().Trim();
+            }
+            catch { return ""; }
+        }
+
+        bool HostsApplied()
+        {
+            try
+            {
+                string hosts = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    "System32", "drivers", "etc", "hosts");
+                return File.ReadAllText(hosts).Contains("# >>> EGRESS >>>");
+            }
+            catch { return false; }
+        }
+
+        bool ApplyHosts()
+        {
+            try
+            {
+                string hosts = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    "System32", "drivers", "etc", "hosts");
+
+                string rules = LoadHostsRules();
+                if (rules.Length == 0) return false;
+
+                string cur = File.ReadAllText(hosts);
+                cur = CleanHostsBlock(cur);
+
+                var sb = new StringBuilder(cur.TrimEnd());
+                sb.AppendLine();
+                sb.AppendLine();
+                sb.AppendLine("# >>> EGRESS >>>");
+                foreach (var l in rules.Split('\n'))
+                    if (l.Trim().Length > 0) sb.AppendLine(l.Trim());
+                sb.AppendLine("# <<< EGRESS <<<");
+
+                File.WriteAllText(hosts, sb.ToString());
+                FlushDns();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        bool RemoveHosts()
+        {
+            try
+            {
+                string hosts = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    "System32", "drivers", "etc", "hosts");
+                string cur = File.ReadAllText(hosts);
+                File.WriteAllText(hosts, CleanHostsBlock(cur));
+                FlushDns();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        static string CleanHostsBlock(string text)
+        {
+            var sb = new StringBuilder();
+            bool inside = false;
+            foreach (var l in text.Split('\n'))
+            {
+                string s = l.Trim();
+                if (s == "# >>> EGRESS >>>") { inside = true; continue; }
+                if (s == "# <<< EGRESS <<<") { inside = false; continue; }
+                if (inside) continue;
+                sb.Append(l);
+            }
+            return sb.ToString();
+        }
+
+        void FlushDns()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("ipconfig", "/flushdns");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                Process.Start(psi);
+            }
+            catch { }
+        }
+
+        string CertsStatus()
+        {
+            try
+            {
+                int n = 0;
+                string[] names = { "YE2", "Root YE", "ISRG Root X2" };
+                var store = new System.Security.Cryptography.X509Certificates.X509Store(
+                    "CA", System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine);
+                store.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadOnly);
+                foreach (var nm in names)
+                    foreach (var c in store.Certificates)
+                        if (c.Subject.Contains(nm)) { n++; break; }
+                store.Close();
+                return "установлено " + n + " из 3";
+            }
+            catch { return "не удалось проверить"; }
+        }
+
+        bool InstallCerts()
+        {
+            try
+            {
+                string dir = Path.Combine(appDir, "certs");
+                if (!Directory.Exists(dir)) return false;
+
+                var store = new System.Security.Cryptography.X509Certificates.X509Store(
+                    "CA", System.Security.Cryptography.X509Certificates.StoreLocation.LocalMachine);
+                store.Open(System.Security.Cryptography.X509Certificates.OpenFlags.ReadWrite);
+
+                foreach (var f in Directory.GetFiles(dir, "*.cer"))
+                {
+                    var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(f);
+                    bool has = false;
+                    foreach (var c in store.Certificates)
+                        if (c.Thumbprint == cert.Thumbprint) { has = true; break; }
+                    if (!has) store.Add(cert);
+                }
+                store.Close();
+                return true;
+            }
+            catch { return false; }
+        }
+
+        // ─────────────────────────────────────────
+        //  Автозапуск
+        // ─────────────────────────────────────────
+        static readonly string TaskName = "EGRESS";
+
+        bool TaskExists()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks", "/Query /TN " + TaskName);
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                var p = Process.Start(psi);
+                p.WaitForExit(3000);
+                return p.ExitCode == 0;
+            }
+            catch { return false; }
+        }
+
+        bool CreateTask()
+        {
+            try
+            {
+                string exe = Path.Combine(appDir, "EGRESS.exe");
+                string args = "/Create /TN " + TaskName +
+                    " /TR \"\\\"" + exe + "\\\" --silent\"" +
+                    " /SC ONLOGON /RL HIGHEST /F";
+                var psi = new ProcessStartInfo("schtasks", args);
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                var p = Process.Start(psi);
+                p.WaitForExit(5000);
+                return p.ExitCode == 0;
+            }
+            catch { return false; }
+        }
+
+        bool DeleteTask()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks", "/Delete /TN " + TaskName + " /F");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                var p = Process.Start(psi);
+                p.WaitForExit(5000);
+                return p.ExitCode == 0;
+            }
+            catch { return false; }
+        }
+
+        // ─────────────────────────────────────────
+        //  Сервисы
+        // ─────────────────────────────────────────
+        void BuildServices()
+        {
+            int y = 0;
+
+            AddTitle("ПРОВЕРКА СЕРВИСОВ", ref y);
+            AddText("Что открывается при текущем обходе", ref y);
+            y += 8;
+
+            var btn = MakeButton("Проверить всё", true);
+            btn.Location = new Point(0, y);
+            flow.Controls.Add(btn);
+
+            var summary = new Label();
+            summary.Text = "";
+            summary.ForeColor = C.Dim;
+            summary.AutoSize = true;
+            summary.Location = new Point(150, y + 10);
+            flow.Controls.Add(summary);
+            y += 46;
+
+            var grid = MakeGrid();
+            grid.Columns.Clear();
+            grid.Columns.Add("group", "СЕРВИС");
+            grid.Columns.Add("host", "ХОСТ");
+            grid.Columns.Add("status", "СТАТУС");
+            grid.Columns[0].FillWeight = 22;
+            grid.Columns[1].FillWeight = 46;
+            grid.Columns[2].FillWeight = 32;
+
+            grid.Location = new Point(0, y);
+            grid.Size = new Size(LayoutWidth, FlowHeight - y - 10);
+            grid.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                          AnchorStyles.Right | AnchorStyles.Bottom;
+            flow.Controls.Add(grid);
+
+            // группы и хосты
+            var services = new (string Group, string Host)[] {
+                ("YouTube",   "www.youtube.com"),
+                ("YouTube",   "redirector.googlevideo.com"),
+                ("YouTube",   "i.ytimg.com"),
+                ("Discord",   "discord.com"),
+                ("Discord",   "gateway.discord.gg"),
+                ("Discord",   "eeu.discord.media"),
+                ("Аниме",     "animevost.org"),
+                ("Кино",      "kinobase.org"),
+                ("Торренты",  "rutracker.org"),
+                ("Telegram",  "telegram.org"),
+                ("Фазма",     "api.kineticgames.com"),
+                ("Фазма",     "ns.photonengine.io"),
+                ("ИИ",        "chatgpt.com"),
+                ("Контроль",  "github.com"),
+            };
+
+            grid.Rows.Clear();
+            foreach (var s in services)
+                grid.Rows.Add(s.Group, s.Host, "—");
+
+            btn.Click += (s, e) =>
+            {
+                btn.Enabled = false;
+                btn.Text = "проверяю...";
+                summary.Text = "";
+                summary.ForeColor = C.Dim;
+
+                for (int i = 0; i < grid.Rows.Count; i++)
+                    grid.Rows[i].Cells[2].Value = "…";
+
+                var th = new Thread(() =>
+                {
+                    int ok = 0, fail = 0;
+
+                    for (int i = 0; i < services.Length; i++)
+                    {
+                        int row = i;
+                        string st = CheckHostTls(services[i].Host);
+
+                        string shown;
+                        Color col;
+
+                        if (st.StartsWith("OK"))
+                        {
+                            ok++;
+                            shown = st.Replace("OK  ", "");
+                            col = C.Green;
+                        }
+                        else if (st.Contains("таймаут"))
+                        {
+                            fail++;
+                            shown = "таймаут";
+                            col = C.Yellow;
+                        }
+                        else
+                        {
+                            fail++;
+                            shown = "недоступен";
+                            col = C.Red;
+                        }
+
+                        try
+                        {
+                            grid.BeginInvoke(new Action(() =>
+                            {
+                                if (row < grid.Rows.Count)
+                                {
+                                    grid.Rows[row].Cells[2].Value = shown;
+                                    grid.Rows[row].Cells[2].Style.ForeColor = col;
+                                    grid.Rows[row].DefaultCellStyle.ForeColor = C.Fg;
+                                }
+                            }));
+                        }
+                        catch { }
+                    }
+
+                    try
+                    {
+                        grid.BeginInvoke(new Action(() =>
+                        {
+                            summary.Text = "работает " + ok + " из " +
+                                           (ok + fail) +
+                                           (fail > 0 ? "  (проблем: " + fail + ")" : "");
+                            summary.ForeColor = fail == 0 ? C.Green : C.Yellow;
+
+                            btn.Enabled = true;
+                            btn.Text = "Проверить заново";
+                            btn.Invalidate();
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+        }
+
+        DataGridView MakeGrid()
+        {
+            var g = new DataGridView();
+            g.BackgroundColor = C.Bg2;
+            g.GridColor = C.Bg2;
+            g.BorderStyle = BorderStyle.None;
+            g.AllowUserToAddRows = false;
+            g.AllowUserToResizeRows = false;
+            g.AllowUserToResizeColumns = false;
+            g.ReadOnly = true;
+            g.RowHeadersVisible = false;
+            g.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+            g.EnableHeadersVisualStyles = false;
+            g.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            g.MultiSelect = false;
+            g.RowTemplate.Height = 32;
+            g.ScrollBars = ScrollBars.Vertical;
+
+            // чередование строк — легче читать
+            g.AlternatingRowsDefaultCellStyle.BackColor =
+                Color.FromArgb(19, 19, 24);
+
+            g.ColumnHeadersDefaultCellStyle.BackColor = C.Bg;
+            g.ColumnHeadersDefaultCellStyle.ForeColor = C.Dim;
+            g.ColumnHeadersDefaultCellStyle.SelectionBackColor = C.Bg;
+            g.ColumnHeadersDefaultCellStyle.Font = new Font("Segoe UI", 8f, FontStyle.Bold);
+            g.ColumnHeadersDefaultCellStyle.Padding = new Padding(8, 0, 0, 0);
+            g.ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.None;
+            g.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            g.ColumnHeadersHeight = 36;
+            g.GridColor = C.Bg3;
+
+            g.DefaultCellStyle.BackColor = C.Bg2;
+            g.DefaultCellStyle.ForeColor = C.Fg;
+            g.DefaultCellStyle.SelectionBackColor = Color.FromArgb(40, 40, 52);
+            g.DefaultCellStyle.SelectionForeColor = C.Fg;
+            g.DefaultCellStyle.Font = new Font("Segoe UI", 9f);
+            g.DefaultCellStyle.Padding = new Padding(10, 0, 6, 0);
+
+            // сетка без вертикальных линий
+            g.AdvancedCellBorderStyle.Left = DataGridViewAdvancedCellBorderStyle.None;
+            g.AdvancedCellBorderStyle.Right = DataGridViewAdvancedCellBorderStyle.None;
+            g.AdvancedCellBorderStyle.Top = DataGridViewAdvancedCellBorderStyle.None;
+            g.AdvancedCellBorderStyle.Bottom =
+                DataGridViewAdvancedCellBorderStyle.Single;
+
+            g.Columns.Add("host", "ХОСТ");
+            g.Columns.Add("status", "СТАТУС");
+            g.Columns.Add("addr", "АДРЕС");
+            g.Columns[0].FillWeight = 50;
+            g.Columns[1].FillWeight = 30;
+            g.Columns[2].FillWeight = 20;
+            return g;
+        }
+
+        // ─────────────────────────────────────────
+        //  Диагностика
+        // ─────────────────────────────────────────
+        void BuildDiagnostics()
+        {
+            int y = 0;
+
+            AddTitle("ДИАГНОСТИКА ОКРУЖЕНИЯ", ref y);
+            AddText("Что мешает обходу и что можно исправить", ref y);
+            y += 8;
+
+            var btn = MakeButton("Проверить", true);
+            btn.Location = new Point(0, y);
+            flow.Controls.Add(btn);
+
+            // кнопка «Исправить» — рядом, появляется при проблемах
+            fixBtn = MakeButton("Исправить", false);
+            fixBtn.Width = 120;
+            fixBtn.Location = new Point(140, y);
+            fixBtn.Visible = false;
+            flow.Controls.Add(fixBtn);
+
+            var summary = new Label();
+            summary.Text = "";
+            summary.ForeColor = C.Dim;
+            summary.AutoSize = true;
+            summary.Location = new Point(275, y + 10);
+            flow.Controls.Add(summary);
+            y += 46;
+
+            // контейнер для карточек
+            var host = new Panel();
+            host.BackColor = C.Bg;
+            host.Location = new Point(0, y);
+            host.Size = new Size(LayoutWidth, 10);
+            flow.Controls.Add(host);
+
+
+
+            btn.Click += (s, e) =>
+            {
+                btn.Enabled = false;
+                btn.Text = "проверяю...";
+                summary.Text = "";
+                host.Controls.Clear();
+
+                var th = new Thread(() =>
+                {
+                    var results = RunDiagnostics();
+
+                    try
+                    {
+                        host.BeginInvoke(new Action(() =>
+                        {
+                            int bad = 0;
+                            int warns = 0;
+                            int fixable = 0;
+                            int py2 = 0;
+
+                            foreach (var r in results)
+                            {
+                                // карточка проверки
+                                var row = new Panel();
+                                row.BackColor = C.Bg2;
+                                row.Location = new Point(0, py2);
+                                row.Size = new Size(LayoutWidth - 24, 52);
+                                row.Paint += (ss, ee) =>
+                                {
+                                    var g = ee.Graphics;
+                                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                                    var rc = new Rectangle(0, 0, row.Width - 1, row.Height - 1);
+                                    using (var path = FlatButton.RR(rc, 8))
+                                    using (var b = new SolidBrush(C.Bg2))
+                                        g.FillPath(b, path);
+                                };
+
+                                // иконка статуса: ✓ / ! / ✗
+                                Color stateColor;
+                                string stateChar;
+                                if (!r.Ok) { stateColor = C.Red; stateChar = "✗"; }
+                                else if (r.Warning) { stateColor = C.Yellow; stateChar = "!"; }
+                                else { stateColor = C.Green; stateChar = "✓"; }
+
+                                var icon = new Label();
+                                icon.Text = stateChar;
+                                icon.Font = new Font("Segoe UI", 13f, FontStyle.Bold);
+                                icon.ForeColor = stateColor;
+                                icon.TextAlign = ContentAlignment.MiddleCenter;
+                                icon.Size = new Size(30, 30);
+                                icon.Location = new Point(10, 12);
+                                icon.BackColor = Color.Transparent;
+                                row.Controls.Add(icon);
+
+                                // название
+                                var name = new Label();
+                                name.Text = r.Name;
+                                name.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+                                name.ForeColor = C.Fg;
+                                name.AutoSize = true;
+                                name.BackColor = Color.Transparent;
+                                name.Location = new Point(44, 9);
+                                row.Controls.Add(name);
+
+                                bool hasAdvice = r.Advice.Length > 0 && (!r.Ok || r.Warning);
+
+                                // статус
+                                var st = new Label();
+                                st.Text = r.Status;
+                                st.Font = new Font("Segoe UI", 8.5f);
+                                st.ForeColor = !r.Ok ? C.Red
+                                    : (r.Warning ? C.Yellow : C.Green);
+                                st.AutoSize = true;
+                                st.BackColor = Color.Transparent;
+                                st.Location = new Point(44, 28);
+                                row.Controls.Add(st);
+
+                                // совет — отдельной строкой ниже
+                                if (hasAdvice)
+                                {
+                                    row.Height = 72;
+
+                                    var adv = new Label();
+                                    adv.Text = "→ " + r.Advice;
+                                    adv.Font = new Font("Segoe UI", 8f);
+                                    adv.ForeColor = Color.FromArgb(200, 180, 90);
+                                    adv.AutoSize = false;
+                                    adv.BackColor = Color.Transparent;
+                                    adv.Size = new Size(Math.Max(100, row.Width - 60), 16);
+                                    adv.Location = new Point(44, 48);
+                                    row.Controls.Add(adv);
+                                }
+
+                                host.Controls.Add(row);
+                                py2 += row.Height + 6;
+
+                                if (!r.Ok) bad++;
+                                if (r.Warning) warns++;
+                                if (r.Fixable) fixable++;
+                            }
+
+                            host.Height = Math.Max(10, py2 + 4);
+                            flow.Height = host.Bottom + 30;
+
+                            var parts = new List<string>();
+                            if (bad > 0) parts.Add("проблем: " + bad);
+                            if (warns > 0) parts.Add("замечаний: " + warns);
+
+                            if (parts.Count == 0)
+                            {
+                                summary.Text = "всё в порядке";
+                                summary.ForeColor = C.Green;
+                            }
+                            else
+                            {
+                                summary.Text = string.Join("   ", parts.ToArray());
+                                summary.ForeColor = bad > 0 ? C.Red : C.Yellow;
+                            }
+
+                            // показываем кнопку рядом с «Проверить»
+                            if (fixBtn != null)
+                            {
+                                fixBtn.Visible = (fixable > 0 && (bad > 0 || warns > 0));
+
+                                if (!fixWired)
+                                {
+                                    fixBtn.Click += (s2, e2) => RunFixes(fixBtn, summary);
+                                    fixWired = true;
+                                }
+                            }
+
+                            btn.Enabled = true;
+                            btn.Text = "Проверить заново";
+                            btn.Invalidate();
+                            btn.Update();
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+        }
+
+        // ─────────────────────────────────────────
+        //  Результат проверки
+        // ─────────────────────────────────────────
+        class DiagResult
+        {
+            public string Name;
+            public bool Ok;
+            public string Status;
+            public string Advice = "";
+            public bool Warning = false;   // не ошибка, но стоит знать
+            public bool Fixable = false;   // можно исправить кнопкой
+        }
+
+        List<DiagResult> RunDiagnostics()
+        {
+            var list = new List<DiagResult>();
+
+            // 1. Base Filtering Engine
+            string bfe = CheckService("BFE");
+            list.Add(new DiagResult
+            {
+                Name = "Base Filtering Engine",
+                Ok = bfe == "Running",
+                Status = bfe == "Running" ? "работает" : bfe,
+                Advice = bfe == "Running" ? "" : "Служба обязательна для WinDivert"
+            });
+
+            // 2. Драйвер WinDivert
+            string wd = CheckService("WinDivert");
+            bool wdOk = wd == "Running" || wd == "не найден";
+            list.Add(new DiagResult
+            {
+                Name = "Драйвер WinDivert",
+                Ok = wdOk,
+                Status = wd == "не найден" ? "не загружен (норма)" : wd,
+                Advice = wdOk ? "" : "Остановите зависший драйвер"
+                , Fixable = true
+            });
+
+            // 3. Системный прокси
+            bool proxyOn = IsProxyEnabled();
+            list.Add(new DiagResult
+            {
+                Name = "Системный прокси",
+                Ok = !proxyOn,
+                Status = proxyOn ? "включён" : "выключен",
+                Advice = proxyOn ? "Прокси перехватывает трафик до обхода" : ""
+            });
+
+            // 4. TCP timestamps
+            bool ts = TCPTimestampsEnabled();
+            list.Add(new DiagResult
+            {
+                Name = "TCP timestamps",
+                Ok = ts,
+                Status = ts ? "включены" : "выключены",
+                Advice = ts ? "" : "Нужны для работы фейков (fooling=ts)"
+                , Fixable = true
+            });
+
+            // 5. VPN — адаптеры, процессы, службы
+            string vpn = FindVpnService();
+            string route = CheckDefaultRoute();
+
+            string vpnStatus;
+            string vpnAdvice = "";
+            bool vpnOk;
+
+            if (vpn.Length == 0 && route.Length == 0)
+            {
+                vpnOk = true;
+                vpnStatus = "не найдены";
+            }
+            else if (route.Length > 0)
+            {
+                vpnOk = false;
+                vpnStatus = "маршрут через VPN: " + route;
+                vpnAdvice = "Весь трафик идёт через туннель, обход не работает";
+            }
+            else
+            {
+                vpnOk = true;          // маршрут обычный — не мешает
+                vpnStatus = vpn;
+                vpnAdvice = "Запущен, но трафик идёт напрямую — обходу не мешает";
+            }
+
+            list.Add(new DiagResult
+            {
+                Name = "VPN",
+                Ok = vpnOk,
+                Status = vpnStatus,
+                Advice = vpnAdvice,
+                Warning = (vpn.Length > 0 && route.Length == 0),
+                Fixable = (vpn.Length > 0 && route.Length == 0)
+            });
+
+            // 6. Конфликты
+            string conflict = FindConflict();
+            list.Add(new DiagResult
+            {
+                Name = "Конфликтующие программы",
+                Ok = conflict.Length == 0,
+                Status = conflict.Length == 0 ? "не найдены" : conflict,
+                Advice = conflict.Length == 0 ? "" : "Могут ломать обход, закройте их"
+            });
+
+            // 7. Движок
+            string exe = Path.Combine(appDir, "egrsplitcore.exe");
+            bool exeOk = File.Exists(exe);
+            list.Add(new DiagResult
+            {
+                Name = "Движок",
+                Ok = exeOk,
+                Status = exeOk ? "найден" : "ОТСУТСТВУЕТ",
+                Advice = exeOk ? "" : "Файл egrsplitcore.exe не найден"
+            });
+
+            // 8. Списки
+            string listsDir = Path.Combine(appDir, "lists");
+            bool listsOk = Directory.Exists(listsDir);
+            int nLists = 0;
+            if (listsOk)
+            {
+                try { nLists = Directory.GetFiles(listsDir, "hosts-*.txt").Length; }
+                catch { }
+            }
+            list.Add(new DiagResult
+            {
+                Name = "Списки доменов",
+                Ok = listsOk && nLists > 0,
+                Status = listsOk ? nLists + " файлов" : "НЕТ ПАПКИ",
+                Advice = (listsOk && nLists > 0) ? "" : "Проверьте папку lists"
+            });
+
+            // 9. Стратегии
+            string stratDir = Path.Combine(appDir, "config", "strategies");
+            bool stratOk = Directory.Exists(stratDir);
+            int nStrat = 0;
+            if (stratOk)
+            {
+                try { nStrat = Directory.GetFiles(stratDir, "*.json").Length; }
+                catch { }
+            }
+            list.Add(new DiagResult
+            {
+                Name = "Стратегии",
+                Ok = stratOk && nStrat > 0,
+                Status = stratOk ? nStrat + " правил" : "НЕТ ПАПКИ",
+                Advice = (stratOk && nStrat > 0) ? "" : "Проверьте config/strategies"
+            });
+
+            // 10. Сертификаты
+            string cs = CertsStatus();
+            bool certsOk = cs.Contains("3 из 3");
+            list.Add(new DiagResult
+            {
+                Name = "Сертификаты",
+                Ok = certsOk,
+                Status = cs,
+                Advice = certsOk ? "" : "Установите на вкладке Основные"
+                , Fixable = true
+            });
+
+            // 11. hosts
+            bool hostsOn = HostsApplied();
+            list.Add(new DiagResult
+            {
+                Name = "Подмена hosts",
+                Ok = hostsOn,
+                Status = hostsOn ? "применена" : "не применена",
+                Advice = hostsOn ? "" : "Нужна для превью YouTube"
+                , Fixable = true
+            });
+
+            // 12. Права администратора
+            bool admin = IsAdmin();
+            list.Add(new DiagResult
+            {
+                Name = "Права администратора",
+                Ok = admin,
+                Status = admin ? "есть" : "НЕТ",
+                Advice = admin ? "" : "Запустите программу от имени администратора"
+            });
+
+            return list;
+        }
+
+        bool IsAdmin()
+        {
+            try
+            {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var pr = new System.Security.Principal.WindowsPrincipal(id);
+                return pr.IsInRole(
+                    System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        bool IsProxyEnabled()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"Software\Microsoft\Windows\CurrentVersion\Internet Settings"))
+                {
+                    if (k == null) return false;
+                    var v = k.GetValue("ProxyEnable");
+                    return v != null && Convert.ToInt32(v) == 1;
+                }
+            }
+            catch { return false; }
+        }
+
+        bool TCPTimestampsEnabled()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("netsh",
+                    "interface tcp show global");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                var p = Process.Start(psi);
+                string outp = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(3000);
+                return outp.ToLower().Contains("timestamps") &&
+                       outp.ToLower().Contains("enabled");
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Ищет активные VPN. Проверяет четыре источника:
+        /// адаптеры, процессы, службы, маршрут по умолчанию.
+        /// </summary>
+        string FindVpnService()
+        {
+            var found = new List<string>();
+
+            // ── 1. Сетевые адаптеры TAP/TUN/WireGuard ──
+            try
+            {
+                var psi = new ProcessStartInfo("powershell",
+                    "-NoProfile -Command \"" +
+                    "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' -and " +
+                    "($_.InterfaceDescription -match 'TAP-Windows|WireGuard|Wintun|Tunnel|OpenVPN|NordLynx|Tailscale|ZeroTier') } | " +
+                    "Select-Object -ExpandProperty InterfaceDescription\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                var p = Process.Start(psi);
+                string o = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(4000);
+
+                foreach (var l in o.Split('\n'))
+                {
+                    string s = l.Trim();
+                    if (s.Length > 3 && !found.Contains(s))
+                        found.Add(s);
+                }
+            }
+            catch { }
+
+            // ── 2. Процессы VPN-клиентов ──
+            try
+            {
+                string[] procs = {
+                    "openvpn", "wireguard", "wg", "nordvpn", "protonvpn",
+                    "sing-box", "xray", "v2ray", "clash", "nekoray",
+                    "outline", "tailscale", "zerotier", "softether",
+                    "amnezia", "warp-svc", "openvpn-gui"
+                };
+
+                var psi = new ProcessStartInfo("tasklist");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                var p = Process.Start(psi);
+                string o = p.StandardOutput.ReadToEnd().ToLower();
+                p.WaitForExit(4000);
+
+                foreach (var pr in procs)
+                {
+                    if (o.Contains(pr + ".exe"))
+                    {
+                        string label = pr + ".exe";
+                        if (!found.Contains(label)) found.Add(label);
+                    }
+                }
+            }
+            catch { }
+
+            // ── 3. Службы: только RUNNING, точные имена ──
+            try
+            {
+                string[] svcs = {
+                    "WireGuard", "OpenVPN", "OpenVPNService",
+                    "NordVPN", "ProtonVPN", "AmneziaVPN-service",
+                    "CloudflareWARP", "Tailscale", "ZeroTierOneService",
+                    "sing-box", "softethervpnserver"
+                };
+
+                foreach (var sv in svcs)
+                {
+                    string st = CheckService(sv);
+                    if (st == "Running")
+                    {
+                        string label = sv + " (служба)";
+                        if (!found.Contains(label)) found.Add(label);
+                    }
+                }
+            }
+            catch { }
+
+            if (found.Count == 0) return "";
+            return string.Join(", ", found.ToArray());
+        }
+
+        /// <summary>
+        /// Проверяет, идёт ли трафик через VPN по маршруту по умолчанию.
+        /// Возвращает описание шлюза или пусто.
+        /// </summary>
+        string CheckDefaultRoute()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("powershell",
+                    "-NoProfile -Command \"" +
+                    "$r = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1; " +
+                    "if ($r) { $a = Get-NetAdapter -InterfaceIndex $r.ifIndex -ErrorAction SilentlyContinue; " +
+                    "Write-Output ($a.InterfaceDescription + ' | ' + $r.NextHop) }\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                var p = Process.Start(psi);
+                string o = p.StandardOutput.ReadToEnd().Trim();
+                p.WaitForExit(4000);
+
+                if (o.Length == 0) return "";
+
+                string low = o.ToLower();
+                if (low.Contains("tap") || low.Contains("wireguard") ||
+                    low.Contains("wintun") || low.Contains("tunnel"))
+                    return o;
+
+                return "";
+            }
+            catch { return ""; }
+        }
+
+        string FindConflict()
+        {
+            try
+            {
+                string[] bad = {
+                    "AdguardSvc", "Killer", "SmartByte", "TracSrvWrapper", "EPWD"
+                };
+                var found = new List<string>();
+
+                foreach (var b in bad)
+                {
+                    string st = CheckService(b);
+                    if (st != "не найден" && st == "Running")
+                        found.Add(b);
+                }
+                return found.Count == 0 ? "" : string.Join(", ", found.ToArray());
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>Проверяет хост: TCP + TLS. Не блокирует UI.</summary>
+        /// <summary>
+        /// Исправляет то, что можно исправить автоматически.
+        /// </summary>
+        void RunFixes(FlatButton fix, Label summary)
+        {
+            fix.Enabled = false;
+            fix.Text = "исправляю...";
+            summary.Text = "";
+            summary.ForeColor = C.Dim;
+
+            var th = new Thread(() =>
+            {
+                var done = new List<string>();
+                var failed = new List<string>();
+
+                // 1. зависший WinDivert
+                try
+                {
+                    string wd = CheckService("WinDivert");
+                    if (wd != "не найден" && wd != "Running")
+                    {
+                        RunHidden("sc", "stop WinDivert");
+                        done.Add("драйвер WinDivert остановлен");
+                    }
+                    else if (wd == "Running")
+                    {
+                        // работает — нормально, ничего не делаем
+                    }
+                }
+                catch { failed.Add("WinDivert"); }
+
+                // 2. TCP timestamps
+                try
+                {
+                    if (!TCPTimestampsEnabled())
+                    {
+                        RunHidden("netsh",
+                            "interface tcp set global timestamps=enabled");
+                        done.Add("TCP timestamps включены");
+                    }
+                }
+                catch { failed.Add("TCP timestamps"); }
+
+                // 3. сертификаты
+                try
+                {
+                    string cs = CertsStatus();
+                    if (!cs.Contains("3 из 3"))
+                    {
+                        if (InstallCerts())
+                            done.Add("сертификаты установлены");
+                        else
+                            failed.Add("сертификаты (нужен админ)");
+                    }
+                }
+                catch { failed.Add("сертификаты"); }
+
+                // 4. hosts
+                try
+                {
+                    if (!HostsApplied())
+                    {
+                        if (ApplyHosts())
+                            done.Add("hosts применены");
+                        else
+                            failed.Add("hosts (нужен админ)");
+                    }
+                }
+                catch { failed.Add("hosts"); }
+
+                // 5. VPN-службы и процессы
+                try
+                {
+                    string vpn = FindVpnService();
+                    if (vpn.Length > 0)
+                    {
+                        var res = StopAllVpn();
+                        if (res.stopped > 0)
+                            done.Add("VPN остановлен (" + res.stopped + ")");
+                        if (res.failed > 0)
+                            failed.Add("VPN не остановился (" + res.failed +
+                                       ") — нужны права администратора");
+                    }
+                }
+                catch { failed.Add("VPN"); }
+
+                // 6. права администратора — только предупредить
+                if (!IsAdmin())
+                    failed.Add("права администратора (запустите от админа)");
+
+                // показываем результат
+                try
+                {
+                    fix.BeginInvoke(new Action(() =>
+                    {
+                        if (done.Count == 0 && failed.Count == 0)
+                        {
+                            summary.Text = "нечего исправлять";
+                            summary.ForeColor = C.Green;
+                        }
+                        else
+                        {
+                            var sb = new StringBuilder();
+                            if (done.Count > 0)
+                                sb.Append("исправлено: " + string.Join(", ", done.ToArray()));
+                            if (failed.Count > 0)
+                            {
+                                if (sb.Length > 0) sb.Append("  |  ");
+                                sb.Append("требует внимания: " +
+                                    string.Join(", ", failed.ToArray()));
+                            }
+                            summary.Text = sb.ToString();
+                            summary.ForeColor = failed.Count > 0 ? C.Red : C.Green;
+                        }
+
+                        fix.Enabled = true;
+                        fix.Text = "Исправить";
+                    }));
+                }
+                catch { }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        /// <summary>Известные VPN-службы, которые можно остановить.</summary>
+        static readonly string[] VpnServices = {
+            "WireGuard", "OpenVPN", "OpenVPNService", "OpenVPNServiceInteractive",
+            "NordVPN", "ProtonVPN", "ProtonVPNService",
+            "AmneziaVPN-service", "CloudflareWARP",
+            "Tailscale", "ZeroTierOneService",
+            "sing-box", "SoftEtherVPNServer", "SoftEtherVPNClient"
+        };
+
+        /// <summary>Процессы VPN-клиентов.</summary>
+        static readonly string[] VpnProcesses = {
+            "openvpn", "openvpn-gui", "wireguard", "nordvpn",
+            "protonvpn", "sing-box", "xray", "v2ray", "clash",
+            "nekoray", "tailscale", "zerotier", "amnezia",
+            "warp-svc", "Cloudflare WARP"
+        };
+
+        /// <summary>
+        /// Останавливает все найденные VPN-службы и процессы.
+        /// Возвращает: (остановлено, не удалось).
+        /// </summary>
+        (int stopped, int failed) StopAllVpn()
+        {
+            int stopped = 0;
+            int failed = 0;
+
+            // 1. службы
+            foreach (var sv in VpnServices)
+            {
+                string st = CheckService(sv);
+                if (st == "Running")
+                {
+                    RunHidden("sc", "stop \"" + sv + "\"");
+                    Thread.Sleep(700);
+
+                    string after = CheckService(sv);
+                    if (after != "Running") stopped++;
+                    else failed++;
+                }
+            }
+
+            // 2. процессы
+            foreach (var pr in VpnProcesses)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo("taskkill",
+                        "/IM \"" + pr + ".exe\" /F");
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    var p = Process.Start(psi);
+                    p.WaitForExit(3000);
+                    if (p.ExitCode == 0) stopped++;
+                }
+                catch { }
+            }
+
+            return (stopped, failed);
+        }
+
+        /// <summary>Запускает команду без окна.</summary>
+        static void RunHidden(string exe, string args)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(exe, args);
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                var p = Process.Start(psi);
+                p.WaitForExit(8000);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Проверяет хост: TCP + TLS без валидации сертификата.
+        /// Так работают проверки «открывается ли» — важно лишь,
+        /// что сервер ответил TLS-приветствием.
+        /// </summary>
+        /// <summary>
+        /// Проверяет хост: TCP + TLS без валидации сертификата.
+        /// </summary>
+        string CheckHostTls(string host)
+        {
+            var sw = Stopwatch.StartNew();
+            System.Net.Sockets.TcpClient tcp = null;
+
+            try
+            {
+                tcp = new System.Net.Sockets.TcpClient();
+                tcp.SendTimeout = 4000;
+                tcp.ReceiveTimeout = 4000;
+
+                var task = tcp.ConnectAsync(host, 443);
+                if (!task.Wait(4000))
+                    return "таймаут";
+
+                if (!tcp.Connected)
+                    return "недоступен";
+
+                // отключаем проверку отзыва и цепочки на уровне процесса
+                System.Net.ServicePointManager.CheckCertificateRevocationList = false;
+                System.Net.ServicePointManager.SecurityProtocol =
+                    System.Net.SecurityProtocolType.Tls12;
+
+                using (var ssl = new System.Net.Security.SslStream(
+                    tcp.GetStream(), false, RemoteCertificateValidation))
+                {
+                    ssl.ReadTimeout = 4000;
+                    ssl.WriteTimeout = 4000;
+                    ssl.AuthenticateAsClient(host, null,
+                        System.Security.Authentication.SslProtocols.Tls12, false);
+                }
+
+                sw.Stop();
+                return "OK  " + sw.ElapsedMilliseconds + " мс";
+            }
+            catch (TimeoutException)
+            {
+                return "таймаут";
+            }
+            catch (System.Net.Sockets.SocketException)
+            {
+                return "недоступен";
+            }
+            catch (System.Security.Authentication.AuthenticationException)
+            {
+                // TLS не прошёл, но TCP соединился — хост отвечает
+                sw.Stop();
+                return "OK  " + sw.ElapsedMilliseconds + " мс";
+            }
+            catch (AggregateException)
+            {
+                return "таймаут";
+            }
+            catch (Exception)
+            {
+                return "ошибка";
+            }
+            finally
+            {
+                if (tcp != null)
+                {
+                    try { tcp.Close(); } catch { }
+                }
+            }
+        }
+
+        /// <summary>Принимает любой сертификат — проверяем лишь доступность.</summary>
+        static bool RemoteCertificateValidation(
+            object sender,
+            System.Security.Cryptography.X509Certificates.X509Certificate cert,
+            System.Security.Cryptography.X509Certificates.X509Chain chain,
+            System.Net.Security.SslPolicyErrors errors)
+        {
+            return true;
+        }
+
+        string CheckService(string name)
+        {
+            try
+            {
+                var sc = new System.ServiceProcess.ServiceController(name);
+                return sc.Status.ToString() == "Running" ? "Running" : sc.Status.ToString();
+            }
+            catch { return "не найден"; }
+        }
+
+        // ─────────────────────────────────────────
+        //  Списки
+        // ─────────────────────────────────────────
+        void BuildLists()
+        {
+            int y = 0;
+
+            AddTitle("СПИСКИ ДОМЕНОВ", ref y);
+            AddText("Файлы в папке lists. Нажмите ✎ для редактирования", ref y);
+            y += 6;
+
+            var grid = MakeGrid();
+            grid.Columns.Clear();
+            grid.Columns.Add("file", "ФАЙЛ");
+            grid.Columns.Add("count", "ДОМЕНОВ");
+            grid.Columns.Add("edit", "");
+            grid.Columns[0].FillWeight = 62;
+            grid.Columns[1].FillWeight = 20;
+            grid.Columns[2].FillWeight = 18;
+
+            // колонка с карандашом — свои кнопки
+            grid.Columns[2].DefaultCellStyle.Alignment =
+                DataGridViewContentAlignment.MiddleCenter;
+
+            grid.Location = new Point(0, y);
+            grid.Size = new Size(LayoutWidth, FlowHeight - y - 10);
+            grid.Anchor = AnchorStyles.Top | AnchorStyles.Left |
+                          AnchorStyles.Right | AnchorStyles.Bottom;
+            grid.CellContentClick += (s, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex != 2) return;
+                string file = grid.Rows[e.RowIndex].Cells[0].Value as string;
+                if (string.IsNullOrEmpty(file)) return;
+                OpenInSystemEditor(file);
+            };
+
+            // двойной клик по любой строке — тоже открыть
+            grid.CellDoubleClick += (s, e) =>
+            {
+                if (e.RowIndex < 0) return;
+                string file = grid.Rows[e.RowIndex].Cells[0].Value as string;
+                if (string.IsNullOrEmpty(file)) return;
+                OpenInSystemEditor(file);
+            };
+            flow.Controls.Add(grid);
+
+            string lists = Path.Combine(appDir, "lists");
+            if (Directory.Exists(lists))
+            {
+                foreach (var f in Directory.GetFiles(lists, "*.txt"))
+                {
+                    int n = 0;
+                    try
+                    {
+                        foreach (var l in File.ReadAllLines(f))
+                            if (l.Trim().Length > 0 && !l.TrimStart().StartsWith("#")) n++;
+                    }
+                    catch { }
+                    grid.Rows.Add(Path.GetFileName(f), n, "✎");
+                }
+            }
+        }
+
+        /// <summary>Открывает файл в редакторе Windows (Блокнот по умолчанию).</summary>
+        void OpenInSystemEditor(string fileName)
+        {
+            try
+            {
+                string full = Path.Combine(appDir, "lists", fileName);
+                if (!File.Exists(full))
+                {
+                    MessageBox.Show("Файл не найден:\n" + full, "EGRESS",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                // ассоциация Windows: .txt → Блокнот (или то, что выбрал пользователь)
+                var psi = new ProcessStartInfo(full);
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Не удалось открыть файл:\n" + ex.Message,
+                    "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>Окно редактирования списка доменов.</summary>
+        void OpenListEditor(string fileName)
+        {
+            string full = Path.Combine(appDir, "lists", fileName);
+
+            var w = new Form();
+            w.Text = "EGRESS — " + fileName;
+            w.Size = new Size(560, 640);
+            w.MinimumSize = new Size(420, 400);
+            w.StartPosition = FormStartPosition.CenterParent;
+            w.BackColor = C.Bg;
+            w.ForeColor = C.Fg;
+            w.Font = new Font("Segoe UI", 9f);
+
+            // шапка
+            var bar = new Panel();
+            bar.Dock = DockStyle.Top;
+            bar.Height = 50;
+            bar.BackColor = C.Bg2;
+            bar.Padding = new Padding(12, 8, 12, 8);
+            w.Controls.Add(bar);
+
+            var lblCount = new Label();
+            lblCount.Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+            lblCount.ForeColor = C.Fg;
+            lblCount.AutoSize = true;
+            lblCount.Location = new Point(12, 15);
+            bar.Controls.Add(lblCount);
+
+            // ── низ: кнопки (Dock.Bottom) ──
+            var foot = new Panel();
+            foot.Dock = DockStyle.Bottom;
+            foot.Height = 56;
+            foot.BackColor = C.Bg2;
+            w.Controls.Add(foot);
+
+            // ── поле в остатке (Dock.Fill) ──
+            var box = new NiceBox(true);
+            box.Dock = DockStyle.Fill;
+
+            var pad = new Panel();
+            pad.Dock = DockStyle.Fill;
+            pad.BackColor = C.Bg;
+            pad.Padding = new Padding(14, 12, 14, 10);
+            pad.Controls.Add(box);
+            w.Controls.Add(pad);
+
+            var btnSave = new FlatButton();
+            btnSave.Text = "Сохранить";
+            btnSave.Primary = true;
+            btnSave.Size = new Size(130, 34);
+            btnSave.Location = new Point(12, 11);
+
+            var btnCancel = new FlatButton();
+            btnCancel.Text = "Отмена";
+            btnCancel.Size = new Size(110, 34);
+            btnCancel.Location = new Point(152, 11);
+
+            var status = new Label();
+            status.Text = "";
+            status.ForeColor = C.Green;
+            status.AutoSize = true;
+            status.Location = new Point(275, 21);
+            foot.Controls.Add(status);
+
+            // загрузка
+            try
+            {
+                string[] lines = File.ReadAllLines(full);
+                var sb = new StringBuilder();
+                foreach (var l in lines)
+                {
+                    // пропускаем комментарии при показе? нет — показываем всё
+                    sb.AppendLine(l);
+                }
+                box.Text = sb.ToString().TrimEnd();
+            }
+            catch (Exception ex)
+            {
+                box.Text = "";
+                status.Text = "не прочитать: " + ex.Message;
+                status.ForeColor = C.Red;
+            }
+
+            Action updateCount = () =>
+            {
+                int n = 0;
+                foreach (var l in box.Text.Split('\n'))
+                    if (l.Trim().Length > 0 && !l.TrimStart().StartsWith("#")) n++;
+                lblCount.Text = n + " доменов";
+            };
+            updateCount();
+            box.Inner.TextChanged += (s, e) => updateCount();
+
+            btnSave.Click += (s, e) =>
+            {
+                try
+                {
+                    // чистим пустые строки в конце
+                    string txt = box.Text.Replace("\r\n", "\n").TrimEnd() + "\n";
+                    File.WriteAllText(full, txt, new UTF8Encoding(false));
+                    status.ForeColor = C.Green;
+                    status.Text = "сохранено";
+                    w.DialogResult = DialogResult.OK;
+                    w.Close();
+                }
+                catch (Exception ex)
+                {
+                    status.ForeColor = C.Red;
+                    status.Text = "ошибка: " + ex.Message;
+                }
+            };
+            btnCancel.Click += (s, e) => w.Close();
+
+            foot.Controls.Add(btnSave);
+            foot.Controls.Add(btnCancel);
+
+            // Ctrl+S
+            w.KeyPreview = true;
+            w.KeyDown += (s, e) =>
+            {
+                if (e.Control && e.KeyCode == Keys.S)
+                {
+                    w.DialogResult = DialogResult.OK;
+                    e.Handled = true;
+                }
+            };
+
+            w.ShowDialog(this);
+        }
+
+        // ─────────────────────────────────────────
+        //  Подбор
+        // ─────────────────────────────────────────
+        void BuildPicker()
+        {
+            int y = 0;
+
+            AddTitle("ПОДБОР СТРАТЕГИИ", ref y);
+            AddText("Найдите рабочий приём для проблемного хоста", ref y);
+            y += 6;
+
+            var txt = new TextBox();
+            txt.BackColor = C.Bg3;
+            txt.ForeColor = C.Fg;
+            txt.BorderStyle = BorderStyle.FixedSingle;
+            txt.Width = 280;
+            txt.Font = new Font("Segoe UI", 10f);
+            txt.Location = new Point(0, y);
+            flow.Controls.Add(txt);
+
+            var btn = MakeButton("Подобрать", true);
+            btn.Location = new Point(290, y - 1);
+            btn.Click += (s, e) =>
+            {
+                string host = txt.Text.Trim();
+                if (host.Length == 0)
+                {
+                    MessageBox.Show("Введите имя хоста.", "EGRESS");
+                    return;
+                }
+                try
+                {
+                    var sw = Stopwatch.StartNew();
+                    using (var tcp = new System.Net.Sockets.TcpClient())
+                    {
+                        var task = tcp.ConnectAsync(host, 443);
+                        if (task.Wait(5000))
+                            MessageBox.Show("Соединение устанавливается за " +
+                                sw.ElapsedMilliseconds + " мс", "EGRESS");
+                        else
+                            MessageBox.Show("Таймаут соединения", "EGRESS");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("Ошибка: " + ex.Message, "EGRESS");
+                }
+            };
+            flow.Controls.Add(btn);
+        }
+
+        // ─────────────────────────────────────────
+        //  О программе
+        // ─────────────────────────────────────────
+        void BuildAbout()
+        {
+            int y = 10;
+
+            var logo = new Label();
+            logo.Text = "E";
+            logo.Font = new Font("Segoe UI", 26f, FontStyle.Bold);
+            logo.ForeColor = Color.White;
+            logo.BackColor = C.Red;
+            logo.TextAlign = ContentAlignment.MiddleCenter;
+            logo.Size = new Size(72, 72);
+            logo.Location = new Point((LayoutWidth - 72) / 2, y);
+            flow.Controls.Add(logo);
+            y += 84;
+
+            var name = new Label();
+            name.Text = "EGRESS";
+            name.Font = new Font("Segoe UI", 17f, FontStyle.Bold);
+            name.ForeColor = C.Fg;
+            name.AutoSize = true;
+            name.Location = new Point((LayoutWidth - 100) / 2, y);
+            flow.Controls.Add(name);
+            y += 32;
+
+            var ver = new Label();
+            ver.Text = "версия 1.0";
+            ver.ForeColor = C.Dim;
+            ver.AutoSize = true;
+            ver.Location = new Point((LayoutWidth - 70) / 2, y);
+            flow.Controls.Add(ver);
+            y += 36;
+
+            var info = new Panel();
+            info.BackColor = C.Bg2;
+            info.Size = new Size(LayoutWidth, 110);
+            info.Location = new Point(0, y);
+            flow.Controls.Add(info);
+
+            var t = new Label();
+            t.Text = "Движок:      egrsplitcore.exe\n" +
+                     "Драйвер:     WinDivert 2.2.2\n" +
+                     "Стратегий:   14 файлов\n" +
+                     "Папка:       " + appDir;
+            t.ForeColor = C.Dim;
+            t.Font = new Font("Segoe UI", 9f);
+            t.AutoSize = false;
+            t.Size = new Size(LayoutWidth - 24, 90);
+            t.Location = new Point(12, 12);
+            info.Controls.Add(t);
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Левое меню настроек
+    // ══════════════════════════════════════════════════════════
+    class NavPanel : Panel
+    {
+        public string[] Sections = new string[0];
+        public int Selected = 0;
+        public event Action<int> SelectionChanged;
+
+        int hover = -1;
+        const int ItemH = 38;
+        const int TopPad = 12;
+
+        public NavPanel()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = C.Bg2;
+            Cursor = Cursors.Hand;
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            using (var b = new SolidBrush(BackColor))
+                e.Graphics.FillRectangle(b, ClientRectangle);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            // правая граница
+            using (var pen = new Pen(C.Line, 1f))
+                g.DrawLine(pen, Width - 1, 0, Width - 1, Height);
+
+            // заголовок
+            using (var f = new Font("Segoe UI", 8f, FontStyle.Bold))
+            using (var b = new SolidBrush(C.Dim))
+                g.DrawString("НАСТРОЙКИ", f, b,
+                    new RectangleF(16, 14, Width - 20, 16));
+
+            for (int i = 0; i < Sections.Length; i++)
+            {
+                int y = TopPad + 24 + i * ItemH;
+                var rc = new Rectangle(8, y, Width - 16, ItemH - 2);
+
+                bool sel = (i == Selected);
+                bool hov = (i == hover);
+
+                if (sel || hov)
+                {
+                    using (var path = RoundRect(rc, 7))
+                    {
+                        using (var b = new SolidBrush(sel ? C.Bg4 : C.Bg3))
+                            g.FillPath(b, path);
+                    }
+                }
+
+                if (sel)
+                {
+                    // красная полоска слева
+                    using (var b = new SolidBrush(C.Red))
+                        g.FillRectangle(b, 8, y + 8, 3, ItemH - 18);
+                }
+
+                using (var f = new Font("Segoe UI", 9.5f, sel ? FontStyle.Bold : FontStyle.Regular))
+                using (var b = new SolidBrush(sel ? C.Fg : (hov ? C.Fg : C.Dim)))
+                    g.DrawString(Sections[i], f, b,
+                        new RectangleF(22, y + 9, Width - 30, 20));
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int idx = (e.Y - TopPad - 24) / ItemH;
+            if (idx < 0 || idx >= Sections.Length) idx = -1;
+            if (idx != hover) { hover = idx; Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            if (hover != -1) { hover = -1; Invalidate(); }
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            int idx = (e.Y - TopPad - 24) / ItemH;
+            if (idx >= 0 && idx < Sections.Length && idx != Selected)
+            {
+                Selected = idx;
+                Invalidate();
+                if (SelectionChanged != null) SelectionChanged(idx);
+            }
+        }
+
+        static GraphicsPath RoundRect(Rectangle r, int radius)
+        {
+            var p = new GraphicsPath();
+            int d = radius * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════
+    //  Точка входа
+    // ══════════════════════════════════════════════════════════
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+}

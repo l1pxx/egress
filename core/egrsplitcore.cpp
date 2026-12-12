@@ -1,36 +1,3 @@
-/*
- * egrsplitcore.cpp — ядро движка EGRESS.
- *
- * Собственная реализация десинхронизации TCP для обхода DPI.
- * Логика воспроизведена по анализу исходников nfq/desync.c (zapret),
- * режимы MULTISPLIT и FAKE.
- *
- * Основной приём — MULTISPLIT с перекрытием последовательности (seqovl):
- *
- *   оригинал:  [ ClientHello ........................ == 517 байт ]
- *   разрез в позиции pos (midsld) и перекрытие ovl:
- *
- *     сегмент 1: seq = orig_seq - ovl
- *                данные = [паттерн ovl байт] + [payload 0 .. pos)
- *                длина  = ovl + pos
- *
- *     сегмент 2: seq = orig_seq + pos
- *                данные = [payload pos .. ]
- *
- *   Стек сервера видит сегмент 1 с дублирующимся началом и принимает
- *   его как продолжение; DPI получает противоречивый поток и теряет SNI.
- *
- * Критично для работы (выяснено из darkmagic.c):
- *   - TCP timestamps и прочие опции КОПИРУЮТСЯ из оригинала;
- *   - window и флаги берутся из оригинала;
- *   - IP: DF, TOS, TTL — из оригинала; IP ID свой;
- *   - отправка через WinDivert: Outbound=1, IfIdx/SubIfIdx из пакета,
- *     флаги пересчёта контрольных сумм.
- *
- * Сборка:
- *   cl /O2 /EHsc /std:c++17 /I src\include src\egrsplitcore.cpp ^
- *      /Fe:egrsplitcore.exe /Fo:build\ /link build\WinDivert.lib ws2_32.lib
- */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <windows.h>
@@ -55,13 +22,6 @@
 #include "egractions.h"
 
 // ------------------------------------------------------------------ конфиг
-/*
- * Параметры движка.
- *
- * ДВИЖОК НЕ СОДЕРЖИТ ЗНАЧЕНИЙ ОБХОДА. Всё читается из config\engine.json.
- * Значения по умолчанию ниже — только на случай, если файл отсутствует
- * или в нём не указано поле.
- */
 struct PortRange { int from; int to; };
 
 /* Перенаправление адреса: заблокированная подсеть -> рабочий адрес. */
@@ -119,11 +79,6 @@ struct Config {
  * Возвращает false, если файла нет (тогда работают значения по умолчанию).
  */
 
-/*
- * Находит закрывающую скобку для открывающей на позиции open,
- * учитывая вложенность. Нужна для разбора массивов, внутри
- * которых есть другие массивы (например "ports": [443]).
- */
 static size_t find_matching(const std::string &s, size_t open,
                             char oc = '[', char cc = ']') {
     int depth = 0;
@@ -560,13 +515,6 @@ static bool send_raw(const std::vector<unsigned char> &pkt, unsigned ifidx, unsi
 }
 
 // ------------------------------------------------------------------ паттерн
-/*
- * Кэш паттернов.
- *
- * Раньше каждое действие читало файл паттерна с диска НА КАЖДЫЙ ПАКЕТ —
- * при сотнях соединений это десятки тысяч fopen в секунду.
- * Теперь файл читается один раз, дальше берётся из памяти.
- */
 static std::map<std::string, std::vector<unsigned char>> g_pattern_cache;
 
 static const std::vector<unsigned char> &cached_pattern(const std::string &path) {
@@ -655,31 +603,7 @@ static void effective(const Runtime &rt, const std::string &sni,
     }
 }
 
-/*
- * Исполнение стратегии по шагам.
- * Возвращает true, если оригинал надо отбросить (был шаг drop).
- *
- * Каждый шаг независим — так новые приёмы добавляются в JSON,
- * а не в код.
- */
-/*
- * run_steps — исполнение стратегии по шагам.
- *
- * Возвращает true, если оригинал надо отбросить.
- * Все приёмы собраны здесь, чтобы порядок шагов из JSON
- * исполнялся буквально.
- */
 
-/*
- * fooling=ts — портит метку TCP timestamp (TSval - 600000).
- *
- * Зачем: сервер отбрасывает такой фейк, а DPI принимает его за
- * настоящее начало соединения и теряет реальный ClientHello.
- * Эталонный движок использует этот приём для всех доменов Google,
- * включая i.ytimg.com (превью YouTube).
- *
- * Возвращает true, если timestamp найден и испорчен.
- */
 static bool spoof_tcp_timestamp(std::vector<unsigned char> &pkt, size_t tcp_off,
                                 size_t thl, int delta) {
     if (thl <= 20) return false;
@@ -713,16 +637,6 @@ static bool spoof_tcp_timestamp(std::vector<unsigned char> &pkt, size_t tcp_off,
 }
 
 
-/*
- * Подмена адреса назначения: если пакет идёт на заблокированную подсеть,
- * направляем его на рабочий адрес из config/engine.json.
- *
- * Ответы возвращаются автоматически: NAT на стороне Windows помнит
- * исходное соединение. Для приложения всё прозрачно — имя в TLS
- * остаётся прежним, сертификат подходит.
- *
- * Возвращает true, если адрес заменён.
- */
 static bool apply_redirect(unsigned char *pkt, size_t len, Runtime &rt,
                            bool verbose) {
     if (len < 40) return false;
@@ -777,11 +691,6 @@ static bool apply_redirect(unsigned char *pkt, size_t len, Runtime &rt,
         p[10] = (unsigned char)(cs >> 8);
         p[11] = (unsigned char)(cs & 0xFF);
 
-        /*
-         * КРИТИЧНО: TCP-контрольная сумма покрывает IP-адреса,
-         * после подмены она неверна — пересчитываем, иначе сервер
-         * отбросит пакет.
-         */
         size_t ihl2 = (pkt[0] & 0x0F) * 4;
         if (len >= ihl2 + 20 && pkt[9] == 6) {
             size_t tcp = ihl2;
@@ -818,17 +727,6 @@ static bool apply_redirect(unsigned char *pkt, size_t len, Runtime &rt,
 }
 
 
-/*
- * STUN — протокол установки соединения (WebRTC, Discord, Google Meet).
- * Это НЕ голос: 20-байтовые пакеты с magic cookie 0x2112A442.
- *
- * Зачем различать: на реальном трафике видно, что из портов
- * «голосового» диапазона 90% — это STUN и служебка. Слать на них
- * фейки бессмысленно (соединение уже установлено) и вредно —
- * тратится CPU и портятся чужие соединения.
- *
- * Возвращает true, если пакет — STUN.
- */
 static bool is_stun_payload(const unsigned char *pl, size_t n) {
     if (n < 20) return false;
     if (pl[0] & 0xC0) return false;              // старшие 2 бита = 0
@@ -935,11 +833,6 @@ static bool run_steps(const Strategy &st, unsigned char *pkt, size_t plen,
             }
             std::vector<unsigned char> fake_seg =
                 build_segment(pkt, d, seq, fake.data(), fake.size());
-            /*
-             * fooling=ts: портим timestamp, чтобы DPI принял фейк
-             * за настоящее соединение. Управляется полем "fooling":"ts"
-             * в файле стратегии.
-             */
             if (s.fooling_ts && fake_seg.size() > d.tcp + d.thl) {
                 Pkt fd = dissect(fake_seg.data(), (UINT)fake_seg.size());
                 if (fd.ok) spoof_tcp_timestamp(fake_seg, fd.tcp, fd.thl, -600000);
@@ -1275,11 +1168,6 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
 
     unsigned ifi = wa->Network.IfIdx, subi = wa->Network.SubIfIdx;
 
-    /*
-     * Основной путь: стратегия из config/strategies/.
-     * 1) точечная по домену (match=hosts)
-     * 2) универсальная (match=all) — если точечной нет
-     */
     Strategy *st = rt.strategies.find(sni);
     if (st) {
         bool drop = run_steps(*st, pkt, plen, d, pl, sni_off, sni,
@@ -1347,21 +1235,6 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
     // перекрытие не может быть больше позиции разреза: обрезаем, а не отключаем
     if (ovl >= pos) ovl = pos > 1 ? pos - 1 : 0;
 
-    /*
-     * РЕЖИМ MULTISPLIT — как в эталонной конфигурации.
-     *
-     * Отправляется ОДИН сегмент:
-     *     [паттерн ovl байт] + [payload 0 .. pos)
-     *     seq = seq - ovl
-     *
-     * Остаток payload НЕ отправляем: оригинальный пакет отбрасывается
-     * (вердикт DROP), и TCP-стек клиента пришлёт недостающие данные
-     * сам после подтверждения. Так DPI видит сегмент с посторонним
-     * началом, а сервер собирает правильный поток.
-     *
-     * Проверено на эталоне: отправляется ровно один пакет
-     * размером ovl + pos (при ovl=568, pos=134 -> 702 байта).
-     */
     if (e_mode == 1 && ovl) {
         std::vector<unsigned char> seg1;
         seg1.resize(ovl + pos);
@@ -1442,11 +1315,6 @@ int main(int argc, char **argv) {
     size_t sl = base.find_last_of("\\/");
     if (sl != std::string::npos) base = base.substr(0, sl + 1);
 
-    /*
-     * Параметры движка берём из config\engine.json.
-     * В коде нет ни TTL, ни повторов, ни списка портов — всё здесь.
-     * Файл правится через интерфейс EGRESS.
-     */
     if (load_engine_json(rt.cfg, base + "config\\engine.json")) {
         printf("[egrsplitcore] engine.json загружен: ttl=%d repeats=%d autottl=%d cutoff=%d\n",
                rt.cfg.fake_ttl, rt.cfg.fake_repeats, rt.cfg.autottl, rt.cfg.cutoff);
@@ -1461,12 +1329,6 @@ int main(int argc, char **argv) {
         if (f) { fclose(f); val = cand; }
     };
 
-    /*
-     * Списки подключаются по маскам:
-     *   lists\hosts-*.txt   — домены (кроме hosts-exclude)
-     *   lists\ipset-*.txt   — подсети (кроме ipset-exclude)
-     * Так можно добавлять новые файлы без правки exe.
-     */
     auto load_glob = [&](const std::string &dir, const char *prefix, Domains *dom, IpRanges *ips) {
         WIN32_FIND_DATAA fd;
         HANDLE h = FindFirstFileA((dir + "\\" + prefix + "-*").c_str(), &fd);
@@ -1573,14 +1435,6 @@ int main(int argc, char **argv) {
     rt.ips_excl.add("192.168.0.0/16"); rt.ips_excl.add("224.0.0.0/4");
     // паттерн уже загружен выше (или взят из --seqovl-pattern)
 
-    /*
-     * Правила по группам: позволяют применять РАЗНЫЕ стратегии
-     * к разным частям одного сервиса (страница YouTube и его видео
-     * требуют разного).
-    /*
-     * Стратегии из ПАПКИ config/strategies/ — каждая в своём файле.
-     * Добавил .json файл -> стратегия появилась. Перезапуск не нужен.
-     */
     {
         int nfiles = rt.strategies.load_dir(base + "config\\strategies",
                                             base + "lists");
@@ -1596,14 +1450,6 @@ int main(int argc, char **argv) {
     }
 
 
-    /*
-     * Фильтр исключает служебный трафик на уровне ядра: пакеты к этим
-     * адресам WinDivert даже не отдаёт движку. Иначе работа движка
-     * рвёт соединение с панелью управления.
-     *
-     * Список адресов берётся из config\exclude-ip.txt (по одной строке).
-     * Так можно добавить сколько угодно адресов без пересборки exe.
-     */
     std::string excl_ips;
     {
         std::string ef = base + "config\\exclude-ip.txt";
@@ -1636,13 +1482,6 @@ int main(int argc, char **argv) {
     }
     printf("[egrsplitcore] исключено адресов: %d\n", (int)(excl_ips.size() / 22));
 
-    /*
-     * Отдельные хендлы для UDP:
-     *   1) QUIC (UDP/443) — интернет-трафик браузеров
-     *   2) голос Discord (19294-19344, 50000-50100) — голосовые каналы
-     * Каждый профиль открывается независимо: если один не удался,
-     * остальные работают.
-     */
     HANDLE g_wd_udp = INVALID_HANDLE_VALUE;
     if (rt.cfg.enable_quic) {
         char ufilter[1024];
@@ -1761,11 +1600,6 @@ std::vector<unsigned char> buf(65536);
                     continue;
                 }
 
-                /*
-                 * SNI в QUIC Initial зашифрован, поэтому решение принимаем
-                 * по адресу назначения. Списки доменов тут не помогут —
-                 * только подсети из ipset (и их исключения).
-                 */
                 std::string sni = quic_find_sni(up, uplen);
                 unsigned ip = (unsigned)((u[16] << 24) | (u[17] << 16) | (u[18] << 8) | u[19]);
                 if (rt.ips_excl.match(ip)) {
@@ -1848,13 +1682,6 @@ std::vector<unsigned char> buf(65536);
                     UINT vl = 0;
                     std::vector<unsigned char> fake = rt.quic_template;
                     int repeats = rt.cfg.udp_repeats > 0 ? rt.cfg.udp_repeats : 6;
-                    /*
-                     * Cutoff: фейки нужны только чтобы «сбить» DPI на старте
-                     * соединения. Если слать их на каждый пакет — канал
-                     * забивается, и DPI отвечает RST (в логе игры это
-                     * NetworkReset). Эталонная конфигурация шлёт фейки
-                     * только на первые 2 пакета каждого соединения.
-                     */
                     std::map<unsigned, int> sent_per_host;
                     std::map<unsigned, unsigned char> incoming_ttl;
                     /*
@@ -1887,25 +1714,6 @@ std::vector<unsigned char> buf(65536);
                             WinDivertSend(h, vb.data(), vl, nullptr, &va);
                             continue;
                         }
-                        /*
-                         * Фейки отправляем ТОЛЬКО на исходящие пакеты.
-                         * Иначе на каждый входящий ответ мы льём 6 фейков —
-                         * это засоряет канал и DPI отвечает RST.
-                         * Входящие просто пропускаем.
-                         */
-                        /*
-                         * Определение направления.
-                         *
-                         * ВАЖНО: WinDivert на этой системе помечает ВСЕ UDP-пакеты
-                         * как Outbound=0 — и уходящие, и приходящие. Поле
-                         * va.Outbound для UDP недостоверно, поэтому направление
-                         * определяем по адресу: пакет ИСХОДЯЩИЙ, если он уходит
-                         * на шлюз (не из локальной сети к нам).
-                         *
-                         * Признак: адрес отправителя ЛОКАЛЬНЫЙ — тогда пакет
-                         * уходит от нас (outbound). Если отправитель внешний —
-                         * пакет пришёл к нам (inbound).
-                         */
                         unsigned sa1 = vb[12], sa2 = vb[13];
                         bool src_local = (sa1 == 10) || (sa1 == 127) ||
                                          (sa1 == 192 && sa2 == 168) ||
@@ -1913,11 +1721,6 @@ std::vector<unsigned char> buf(65536);
                                          (sa1 == 169 && sa2 == 254);
                         bool outbound = va.Outbound != 0 || src_local;
                         if (!outbound) {
-                            /*
-                             * ВХОДЯЩИЙ пакет: запоминаем его TTL.
-                             * По нему вычисляется сколько хопов до DPI —
-                             * как в эталонном движке (autottl_discover -> hop_count_guess).
-                             */
                             unsigned char ittl = vb[8];
                             unsigned short idport = (unsigned short)((vb[ihl + 2] << 8) | vb[ihl + 3]);
                             unsigned ikey = ip ^ ((unsigned)idport << 16);
@@ -1934,13 +1737,6 @@ std::vector<unsigned char> buf(65536);
                         unsigned key = ip ^ ((unsigned)dport << 16);
                         int sent = sent_per_host[key];
 
-                        /*
-                         * Пропускаем служебный трафик.
-                         *
-                         * STUN — только установка соединения, фейки на него
-                         * бесполезны: соединение уже установлено. Заодно
-                         * отсекает мусор из «голосового» диапазона портов.
-                         */
                         {
                             size_t pl_off = ihl + 8;
                             size_t pl_len = vl > pl_off ? vl - pl_off : 0;
@@ -1971,26 +1767,6 @@ std::vector<unsigned char> buf(65536);
                         fk[ihl + 5] = (unsigned char)(ulen & 0xFF);
                         fk[2] = (unsigned char)(fk.size() >> 8);
                         fk[3] = (unsigned char)(fk.size() & 0xFF);
-                        /*
-                         * AutoTTL: TTL фейка = TTL настоящего пакета минус 2.
-                         * Так фейк умирает ровно перед DPI, а не раньше
-                         * и не позже. Фиксированный TTL=8 работал хуже:
-                         * при TTL пакета 64 он умирал слишком рано.
-                         */
-                        /*
-                         * AutoTTL — та же формула, что в эталонном движке:
-                         *
-                         *   hop_count_guess(ttl_ответа):
-                         *       ttl > 223       -> 255 - ttl
-                         *       ttl 97..127     -> 128 - ttl
-                         *       ttl 33..63      -> 64 - ttl
-                         *   autottl_eval(hop, delta):
-                         *       fake = lim(hop + delta, min, max)
-                         *
-                         * Hop берём из TTL ВХОДЯЩИХ пакетов этого сервера:
-                         * он показывает, сколько хопов до DPI/сервера.
-                         * Если ответов ещё не было — используем фиксированный TTL.
-                         */
                         unsigned char fttl;
                         {
                             unsigned ikey2 = ip ^ ((unsigned)dport << 16);
@@ -2038,12 +1814,6 @@ std::vector<unsigned char> buf(65536);
             }
         }
 
-        /*
-         * Горячая перезагрузка стратегий.
-         * Раз в секунду сравниваем время изменения ПАПКИ config/strategies.
-         * Добавил, изменил или удалил файл стратегии — движок перечитает
-         * папку без перезапуска.
-         */
         if (time(NULL) != last_strategy_check) {
             last_strategy_check = time(NULL);
             WIN32_FIND_DATAA fd;
@@ -2078,18 +1848,7 @@ std::vector<unsigned char> buf(65536);
         }
         Pkt d = dissect(buf.data(), rl);
 
-        /*
-         * Перенаправление адреса: делается ДО разбора SNI,
-         * потому что после подмены домен остаётся прежним.
-         * Перенаправленный пакет отправляется как есть — без
-         * фейков и разреза (сервер в другой сети).
-         */
         if (d.ok && apply_redirect(buf.data(), d.total, rt, g_verbose)) {
-            /*
-             * Отправляем с пересчётом контрольных сумм (адрес изменён)
-             * и с явными индексами интерфейса — как в send_raw.
-             * Без этого пакет не уходит в сеть.
-             */
             WINDIVERT_ADDRESS rwa;
             memset(&rwa, 0, sizeof(rwa));
             rwa.Outbound = 1;
@@ -2123,7 +1882,6 @@ std::vector<unsigned char> buf(65536);
     WinDivertClose(g_wd);
     return 0;
 }
-
 
 
 

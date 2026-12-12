@@ -1,4 +1,4 @@
-﻿# сборка
+# сборка
 build/
 dist/
 dist_release/
@@ -27,7 +27,10 @@ _*.py
 *.bak2
 
 # личные настройки
+#
+# strategies.json перенесён в АРХИВ/config-dead — движок его не читает,
+# стратегии живут в config/strategies/*.json (все под контролем версий).
+# config/profiles.json читается движком (активный профиль) — теперь в git:
+# раньше он был скрыт, и проект на чистом клоне не знал своего профиля.
+# config/engine_test.json удалён — нигде не используется.
 config/picked.json
-config/profiles.json
-config/strategies.json
-config/engine_test.json
