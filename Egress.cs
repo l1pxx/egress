@@ -69,10 +69,27 @@ namespace Egress
         // окна
         Form settingsForm;
 
+        // трей
+        NotifyIcon tray;
+        ToolStripMenuItem trayToggle;
+        bool trayTipShown = false;      // «свёрнуто в трей» показываем один раз
+        bool exiting = false;           // пользователь выбрал «Выход» в трее
+
         string appDir;
 
-        public MainForm()
+        /*
+         * Режимы запуска (их ставит автозапуск и кнопка «В трей»):
+         *   --silent  — свернуться в трей сразу, окно не показывать
+         *   --start   — свернуться в трей И сразу включить обход
+         */
+        bool startHidden = false;
+        bool startEngineOnLoad = false;
+
+        public MainForm(bool silent, bool autoStart)
         {
+            startHidden = silent || autoStart;
+            startEngineOnLoad = autoStart;
+
             appDir = Path.GetDirectoryName(Application.ExecutablePath);
 
             Text = "EGRESS";
@@ -90,6 +107,7 @@ namespace Egress
 
             BuildTitleBar();
             BuildContent();
+            BuildTray();
 
             // таймер обновления
             var timer = new System.Windows.Forms.Timer();
@@ -104,8 +122,129 @@ namespace Egress
                 LayoutStats();
             };
 
+            /*
+             * Silent-режим и автовключение — здесь, а не в Load:
+             * Load приходит ДО Show(), и вызов из него запирал
+             * поток до показа окна.
+             */
+            Shown += (s, e) =>
+            {
+                if (startHidden) HideToTray(true);
+                if (startEngineOnLoad) StartEngine();
+            };
+
             // перетаскивание
             titleBar.MouseDown += DragWindow;
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Трей
+        // ──────────────────────────────────────────────────
+        void BuildTray()
+        {
+            tray = new NotifyIcon();
+            tray.Icon = LoadAppIcon();
+            tray.Text = "EGRESS — выключен";
+            tray.Visible = true;
+            tray.DoubleClick += (s, e) => RestoreFromTray();
+
+            var menu = new ContextMenuStrip();
+            menu.ForeColor = C.Fg;
+            menu.BackColor = C.Bg2;
+
+            var miOpen = new ToolStripMenuItem("Открыть");
+            miOpen.Click += (s, e) => RestoreFromTray();
+
+            trayToggle = new ToolStripMenuItem("Включить");
+            trayToggle.Click += (s, e) =>
+            {
+                ToggleEngine();
+                UpdateTrayIcon();
+            };
+
+            var miExit = new ToolStripMenuItem("Выход");
+            miExit.Click += (s, e) =>
+            {
+                // выход из трея — полный: гасим движок и закрываемся
+                StopEngine();
+                exiting = true;                 // разрешаем настоящий Close
+                if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; }
+                Close();
+            };
+
+            menu.Items.Add(miOpen);
+            menu.Items.Add(trayToggle);
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(miExit);
+            tray.ContextMenuStrip = menu;
+        }
+
+        /*
+         * Иконка для трея: берём встроенную в exe.
+         * Если её нет (сборка без /win32icon) — рисуем простую иконку.
+         */
+        Icon LoadAppIcon()
+        {
+            try
+            {
+                var ico = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                if (ico != null) return ico;
+            }
+            catch { }
+            return MakeFallbackIcon();
+        }
+
+        static Icon MakeFallbackIcon()
+        {
+            var bmp = new Bitmap(32, 32);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                using (var br = new SolidBrush(C.Red))
+                    g.FillEllipse(br, 1, 1, 30, 30);
+                using (var br = new SolidBrush(Color.White))
+                    g.FillRectangle(br, 14, 6, 4, 13);
+            }
+            return Icon.FromHandle(bmp.GetHicon());
+        }
+
+        /// <summary>Сворачивает окно в трей.</summary>
+        public void HideToTray(bool quiet)
+        {
+            Hide();
+            if (!quiet && !trayTipShown && tray != null)
+            {
+                trayTipShown = true;
+                tray.ShowBalloonTip(2500, "EGRESS",
+                    "Свёрнуто в трей. Двойной клик — вернуть окно.",
+                    ToolTipIcon.Info);
+            }
+            UpdateTrayIcon();
+        }
+
+        /// <summary>Возвращает окно из трея.</summary>
+        public void RestoreFromTray()
+        {
+            if (WindowState == FormWindowState.Minimized)
+                WindowState = FormWindowState.Normal;
+            Show();
+            Activate();
+            BringToFront();
+        }
+
+        /// <summary>Текст и состояние иконки в трее.</summary>
+        void UpdateTrayIcon()
+        {
+            if (tray == null) return;
+            try
+            {
+                string state = running ? "включён" : "выключен";
+                // подсказка ограничена 63 символами
+                tray.Text = ("EGRESS — " + state).Substring(0, Math.Min(63, ("EGRESS — " + state).Length));
+                if (trayToggle != null) trayToggle.Text = running ? "Выключить" : "Включить";
+            }
+            catch { }
         }
 
         // ──────────────────────────────────────────────────
@@ -148,9 +287,14 @@ namespace Egress
             btnClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnClose.Click += (s, e) => { StopEngine(); Close(); };
 
+            // «—» — в панель задач (как обычно), «▼» — в трей
             var btnMin = MakeTitleButton("—", true);
             btnMin.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnMin.Click += (s, e) => WindowState = FormWindowState.Minimized;
+
+            var btnTray = MakeTitleButton("▼", true);
+            btnTray.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnTray.Click += (s, e) => HideToTray(false);
 
             var btnSettings = MakeTitleButton("⚙", true);
             btnSettings.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -162,6 +306,7 @@ namespace Egress
 
             titleBar.Controls.Add(btnClose);
             titleBar.Controls.Add(btnMin);
+            titleBar.Controls.Add(btnTray);
             titleBar.Controls.Add(btnSettings);
             titleBar.Controls.Add(btnLogs);
 
@@ -171,6 +316,8 @@ namespace Egress
                 btnClose.Location = new Point(right - 32, 4);
                 right -= 38;
                 btnMin.Location = new Point(right - 32, 4);
+                right -= 38;
+                btnTray.Location = new Point(right - 32, 4);
                 right -= 38;
                 btnSettings.Location = new Point(right - 32, 4);
                 right -= 38;
@@ -446,6 +593,39 @@ namespace Egress
             // выход по нашей команде (ВЫКЛ) — молчим
             if (!engineStarted) return;
 
+            string text = "Движок завершился и обход не работает.\n\n" + EngineDeathText();
+
+            /*
+             * При автозапуске окна нет и на экране его нет — модальное
+             * сообщение из Load повисло бы в потоке, и программа
+             * не дорисовалась бы вовсе. В этом режиме уходим в трей
+             * и предупреждаем там.
+             */
+            if (startHidden)
+            {
+                if (tray != null)
+                {
+                    try
+                    {
+                        tray.BalloonTipTitle = "EGRESS не запустился";
+                        tray.BalloonTipText = EngineDeathText();
+                        tray.ShowBalloonTip(5000);
+                    }
+                    catch { }
+                }
+                return;
+            }
+
+            MessageBox.Show(text, "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        /*
+         * Текст причины смерти движка — без показа окна.
+         * Нужен, чтобы автозапуск мог уйти в трей и предупредить
+         * там, а не запирать поток сообщением посреди загрузки.
+         */
+        string EngineDeathText()
+        {
             string why = "";
             lock (engineStderr)
             {
@@ -458,26 +638,14 @@ namespace Egress
                 }
             }
 
-            string text = "Движок завершился и обход не работает.";
             if (why.Contains("WinDivertOpen failed: 5"))
-            {
-                text += "\n\nДрайвер WinDivert не пустил: отказано в доступе.\n" +
-                        "Нужен запуск от имени администратора.";
-            }
-            else if (why.Contains("WinDivertOpen failed: 577"))
-            {
-                text += "\n\nДрайвер WinDivert не подписан или заблокирован Windows.";
-            }
-            else if (why.Length > 0)
-            {
-                text += "\n\n" + why;
-            }
-            else
-            {
-                text += "\n\nПричина неизвестна. Полный вывод — в журнале (☰).";
-            }
-
-            MessageBox.Show(text, "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return "Движок не запустился: драйвер WinDivert не пустил.\n" +
+                       "Откройте EGRESS от имени администратора.";
+            if (why.Contains("WinDivertOpen failed: 577"))
+                return "Движок не запустился: драйвер WinDivert заблокирован Windows.";
+            if (why.Length > 0)
+                return "Движок не запустился: " + why;
+            return "Движок не запустился. Подробности — в журнале (☰).";
         }
 
         /*
@@ -854,8 +1022,27 @@ namespace Egress
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // Крестик НЕ останавливает движок — он продолжает работать.
-            // Остановка только кнопкой ВЫКЛ или при старте (чистка сирот).
+            /*
+             * Закрытие окна сворачивает в трей, а не завершает программу —
+             * иначе автозапуск терял бы смысл: движок остался бы без
+             * управления, и вернуться к нему было бы нечем.
+             *
+             * Полный выход — только через трей («Выход»).
+             */
+            if (!exiting && e.CloseReason == CloseReason.UserClosing && tray != null)
+            {
+                e.Cancel = true;
+                HideToTray(false);
+                return;
+            }
+
+            // реальное закрытие: убираем иконку, иначе она висит в трее
+            if (tray != null)
+            {
+                tray.Visible = false;
+                tray.Dispose();
+                tray = null;
+            }
             base.OnFormClosing(e);
         }
     }
@@ -2228,15 +2415,91 @@ namespace Egress
             try
             {
                 string exe = Path.Combine(appDir, "EGRESS.exe");
+
+                /*
+                 * schtasks /Create не умеет выключать «запускать только
+                 * от сети». Задача, созданная им, имеет
+                 * DisallowStartIfOnBatteries=true и на ноутбуке
+                 * не запускается. Поэтому создаём через планировщик
+                 * напрямую: свои условия питания + запуск с правами.
+                 */
+                if (CreateTaskViaXml(exe)) return true;
+
+                // запасной путь — старый schtasks
                 string args = "/Create /TN " + TaskName +
-                    " /TR \"\\\"" + exe + "\\\" --silent\"" +
+                    " /TR \"\\\"" + exe + "\\\" --silent --start\"" +
                     " /SC ONLOGON /RL HIGHEST /F";
-                var psi = new ProcessStartInfo("schtasks", args);
+                return ExecOk("schtasks", args);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Создаёт задачу автозапуска напрямую через ITaskService:
+        /// при входе, с правами администратора, без привязки к питанию.
+        /// </summary>
+        bool CreateTaskViaXml(string exe)
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("Schedule.Service");
+                if (t == null) return false;
+
+                dynamic svc = Activator.CreateInstance(t);
+                svc.Connect();
+                dynamic root = svc.GetFolder("\\");
+
+                dynamic task = svc.NewTask(0);
+
+                // при входе текущего пользователя
+                dynamic trig = task.Triggers.Create(9);   // 9 = LogonTrigger
+                trig.UserId = System.Security.Principal.WindowsIdentity
+                                  .GetCurrent().Name;
+                trig.Enabled = true;
+
+                // действие: EGRESS.exe --silent --start
+                dynamic act = task.Actions.Create(0);     // 0 = Exec
+                act.Path = exe;
+                act.Arguments = "--silent --start";
+                act.WorkingDirectory = appDir;
+
+                // условия: не отключаться от питания
+                task.Settings.DisallowStartIfOnBatteries = false;
+                task.Settings.StopIfGoingOnBatteries = false;
+                task.Settings.ExecutionTimeLimit = "PT0S";   // без лимита
+                task.Settings.MultipleInstances = 3;         // IgnoreNew
+                task.Settings.StartWhenAvailable = true;
+                task.Settings.Enabled = true;
+
+                // права администратора без окна UAC
+                dynamic principal = task.Principal;
+                principal.RunLevel = 1;                      // 1 = Highest
+                principal.LogonType = 3;                     // InteractiveToken
+
+                // перезаписываем задачу, если была
+                root.RegisterTaskDefinition(
+                    TaskName, task, 6, null, null, 3);       // 6 = CreateOrUpdate, 3 = Interactive
+
+                return TaskExists();
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Запускает скрытую команду и возвращает true при коде 0.</summary>
+        static bool ExecOk(string file, string args)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo(file, args);
                 psi.CreateNoWindow = true;
                 psi.UseShellExecute = false;
                 psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
                 var p = Process.Start(psi);
-                p.WaitForExit(5000);
+                p.WaitForExit(8000);
                 return p.ExitCode == 0;
             }
             catch { return false; }
@@ -2246,13 +2509,18 @@ namespace Egress
         {
             try
             {
-                var psi = new ProcessStartInfo("schtasks", "/Delete /TN " + TaskName + " /F");
-                psi.CreateNoWindow = true;
-                psi.UseShellExecute = false;
-                psi.RedirectStandardOutput = true;
-                var p = Process.Start(psi);
-                p.WaitForExit(5000);
-                return p.ExitCode == 0;
+                // обычный путь не требует прав администратора
+                if (ExecOk("schtasks", "/Delete /TN " + TaskName + " /F"))
+                    return true;
+
+                // задача с RunLevel=Highest удаляется только из-под админа
+                Type t = Type.GetTypeFromProgID("Schedule.Service");
+                if (t == null) return false;
+                dynamic svc = Activator.CreateInstance(t);
+                svc.Connect();
+                dynamic root = svc.GetFolder("\\");
+                root.DeleteTask(TaskName, 0);
+                return true;
             }
             catch { return false; }
         }
@@ -3760,22 +4028,43 @@ namespace Egress
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            // режимы запуска: их ставит автозапуск и ярлык «в трей»
+            bool silent = HasArg(args, "--silent") || HasArg(args, "--tray");
+            bool autoStart = HasArg(args, "--start");
+            bool elevated = HasArg(args, AdminMarker);
+
             if (!IsAdmin())
             {
-                if (TryElevate()) return;      // уже перезапустились
+                if (TryElevate(args)) return;      // уже перезапустились
 
-                // отказались от UAC — объясняем, почему обход не включится
-                MessageBox.Show(
-                    "EGRESS запущен без прав администратора.\n\n" +
-                    "Обход не сможет включиться: драйвер WinDivert требует " +
-                    "повышенных прав и вернёт «отказано в доступе».\n\n" +
-                    "Закройте программу и запустите её командой " +
-                    "«Запуск от имени администратора».",
-                    "EGRESS — нужны права администратора",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                /*
+                 * Отказались от UAC. При обычном запуске — объясняем.
+                 * При автозапуске молчим: окно посреди рабочего стола
+                 * на каждом входе в Windows никому не нужно.
+                 */
+                if (!silent && !autoStart)
+                {
+                    MessageBox.Show(
+                        "EGRESS запущен без прав администратора.\n\n" +
+                        "Обход не сможет включиться: драйвер WinDivert требует " +
+                        "повышенных прав и вернёт «отказано в доступе».\n\n" +
+                        "Закройте программу и запустите её командой " +
+                        "«Запуск от имени администратора».",
+                        "EGRESS — нужны права администратора",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
             }
 
-            Application.Run(new MainForm());
+            Application.Run(new MainForm(silent || autoStart, autoStart));
+        }
+
+        static bool HasArg(string[] args, string name)
+        {
+            if (args == null) return false;
+            foreach (var a in args)
+                if (string.Equals(a, name, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            return false;
         }
 
         internal static bool IsAdmin()
@@ -3793,14 +4082,23 @@ namespace Egress
         /*
          * Перезапуск того же exe через runas.
          * Возвращает true, если новый процесс стартовал (текущий можно закрыть).
+         *
+         * Аргументы исходного запуска переносятся — иначе после подъёма
+         * терялись бы --silent/--start, и автозапуск показывал бы окно
+         * вместо сворачивания в трей (и зацикливался по UAC).
          */
-        static bool TryElevate()
+        static bool TryElevate(string[] args)
         {
             try
             {
                 var psi = new ProcessStartInfo();
                 psi.FileName = Application.ExecutablePath;
-                psi.Arguments = AdminMarker;
+                var keep = new List<string>();
+                if (args != null)
+                    foreach (var a in args)
+                        if (!string.Equals(a, AdminMarker, StringComparison.OrdinalIgnoreCase))
+                            keep.Add(a);
+                psi.Arguments = keep.Count > 0 ? string.Join(" ", keep.ToArray()) : "";
                 psi.UseShellExecute = true;
                 psi.Verb = "runas";
                 Process.Start(psi);
