@@ -246,8 +246,16 @@ namespace Egress
         {
             try
             {
+                /*
+                 * Событие создаётся БЕЗ явного ACL и в пространстве Local\:
+                 * оно доступно всем процессам пользователя в его сессии,
+                 * а нам большего не нужно. Явный дескриптор требовал бы
+                 * WRITE_DAC, которого у обычного процесса нет, — конструктор
+                 * падал, и канал пробуждения молча не работал.
+                 */
+                bool createdNew;
                 showSignal = new EventWaitHandle(false, EventResetMode.AutoReset,
-                                                Program.ShowSignalName);
+                                                Program.ShowSignalName, out createdNew);
             }
             catch { return; }
 
@@ -360,17 +368,34 @@ namespace Egress
         [DllImport("user32.dll")]
         static extern bool IsIconic(IntPtr h);
 
-        const int SW_RESTORE = 9;
+        [DllImport("user32.dll")]
+        static extern bool IsWindowVisible(IntPtr h);
 
-        /// <summary>Поднимает окно уже работающего экземпляра. true — окно найдено.</summary>
+        const int SW_RESTORE = 9;
+        const int SW_SHOW = 5;
+
+        /// <summary>
+        /// Поднимает окно уже работающего экземпляра.
+        /// true — окно было ВИДИМО и поднято; false — окна на экране нет
+        /// (программа в трее), и будить её надо сигналом.
+        /// </summary>
         internal static bool ActivateExisting()
         {
             try
             {
                 IntPtr h = FindWindow(null, "EGRESS");
                 if (h == IntPtr.Zero) return false;
+
+                /*
+                 * Скрытое окно (Visible=false) находится FindWindow, но
+                 * SW_RESTORE его не показывает: он разворачивает только
+                 * свёрнутое. Именно из-за этого окно не поднималось
+                 * из трея. Поэтому проверяем видимость явно.
+                 */
+                if (!IsWindowVisible(h) && !IsIconic(h)) return false;
+
                 if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-                ShowWindow(h, SW_RESTORE);
+                else ShowWindow(h, SW_SHOW);
                 SetForegroundWindow(h);
                 return true;
             }
@@ -4287,7 +4312,7 @@ namespace Egress
         static Mutex single;
 
         /// <summary>Имя именованного события «покажи окно» между экземплярами.</summary>
-        internal const string ShowSignalName = @"Global\EGRESS-show-window";
+        internal const string ShowSignalName = @"Local\EGRESS-show-window";
 
         /*
          * Не даёт открыть второе окно: два экземпляра дерутся за один
