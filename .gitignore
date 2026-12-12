@@ -34,3 +34,11 @@ _*.py
 config/picked.json
 config/profiles.json
 config/strategies.json
+
+# тестовые скрипты (для проверок, не для сборки)
+razanf.py
+razfull.py
+razuseful.py
+raztest.py
+razfind.py
+cleanup.py

@@ -1,0 +1,139 @@
+# strategies.json — стратегии как данные, а не код.
+#
+# Приём описывается списком шагов, движок их исполняет.
+# Новый приём = новая запись здесь, без пересборки exe.
+#
+# Поля стратегии:
+#   name         имя
+#   description  описание
+#   items        файл доменов из lists/
+#   steps        список действий по порядку
+#
+# Действия (action):
+#   fake       фейковый пакет с чужим SNI
+#                sni      имя для подмены
+#                ttl      TTL (малый = не дойдёт до сервера)
+#   split      отправить часть payload
+#                at       позиция: midsld | sni | endhost | <число>
+#                to       pos (до позиции) | end (до конца)
+#                seq      orig | minus (сдвиг назад на seqovl)
+#                seqovl   размер перекрытия
+#                pattern  файл паттерна (пусто = нули)
+#   oob        отправить один байт как out-of-band (Urgent pointer)
+#                byte     какой байт (по умолчанию последний payload)
+#   ipfrag     разрезать IP-пакет на фрагменты
+#                pos      позиция разреза от начала TCP (кратно 8)
+#   ipid       изменить IP identification: zero | random | next
+#   drop       отбросить оригинал (клиент досылает остаток сам)
+#   send_orig  отправить оригинал как есть
+#
+# Порядок шагов = порядок отправки.
+
+{
+  "strategies": [
+    {
+      "name": "multisplit-568",
+      "description": "Рабочий приём: паттерн 568 + начало ClientHello до середины домена, оригинал отбрасывается",
+      "items": "hosts-youtube.txt",
+      "steps": [
+        { "action": "ipid", "mode": "zero" },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "multisplit-with-fake",
+      "description": "То же + фейковый ClientHello с чужим SNI и малым TTL",
+      "items": "hosts-youtube.txt",
+      "steps": [
+        { "action": "fake", "sni": "www.google.com", "ttl": 8 },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "telegram-seqovl",
+      "description": "Telegram: seqovl + фейк Google",
+      "items": "hosts-telegram.txt",
+      "steps": [
+        { "action": "fake", "sni": "www.google.com", "ttl": 8 },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "meta-seqovl",
+      "description": "Facebook и Instagram: seqovl + фейк",
+      "items": "hosts-meta.txt",
+      "steps": [
+        { "action": "fake", "sni": "www.google.com", "ttl": 8 },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "twitter-seqovl",
+      "description": "Twitter/X, LinkedIn, SoundCloud: seqovl + фейк",
+      "items": "hosts-twitter.txt",
+      "steps": [
+        { "action": "fake", "sni": "www.google.com", "ttl": 8 },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "split-only",
+      "description": "Простое разбиение в начале имени, без перекрытия",
+      "items": "hosts-generic.txt",
+      "steps": [
+        { "action": "split", "at": "sni", "to": "pos", "seq": "orig" },
+        { "action": "split", "at": "sni", "to": "end", "seq": "orig" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "disorder",
+      "description": "Сегменты в обратном порядке: сначала хвост, потом начало",
+      "items": "hosts-generic.txt",
+      "steps": [
+        { "action": "split", "at": "midsld", "to": "end", "seq": "orig" },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "orig" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "oob-split",
+      "description": "Out-of-band байт + разбиение: проверка, как принимает фильтр",
+      "items": "hosts-generic.txt",
+      "steps": [
+        { "action": "oob" },
+        { "action": "split", "at": "sni", "to": "pos", "seq": "orig" },
+        { "action": "split", "at": "sni", "to": "end", "seq": "orig" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "ipfrag-split",
+      "description": "IP-фрагментация: режем не TCP, а IP-пакет пополам",
+      "items": "hosts-generic.txt",
+      "steps": [
+        { "action": "ipfrag", "pos": 32 },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "name": "pass",
+      "description": "Ничего не делать",
+      "items": "hosts-exclude.txt",
+      "steps": [
+        { "action": "send_orig" }
+      ]
+    }
+  ]
+}
+

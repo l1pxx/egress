@@ -1,0 +1,69 @@
+{
+  "_comment": "Настройки движка. Правится через вкладку Настройки в RAZBLOCK.",
+  "tcp": {
+    "port": 443,
+    "pattern": "patterns/tls_google.bin",
+    "fake_sni": "www.google.com"
+  },
+  "fake": {
+    "ttl": 8,
+    "repeats": 6,
+    "autottl": 2,
+    "cutoff": 0
+  },
+  "udp": {
+    "enabled": true,
+    "quic": true,
+    "quic_pattern": "patterns/quic_google.bin",
+    "repeats": 6,
+    "autottl": 2,
+    "cutoff": 0,
+    "ports": [
+      {
+        "from": 19294,
+        "to": 19344
+      },
+      {
+        "from": 50000,
+        "to": 50100
+      },
+      {
+        "from": 57000,
+        "to": 60100
+      },
+      {
+        "from": 3478,
+        "to": 3480,
+        "comment": "STUN/TURN"
+      }
+    ],
+    "nets": [
+      {
+        "net": "162.159.0.0",
+        "bits": 16
+      },
+      {
+        "net": "162.158.0.0",
+        "bits": 16
+      }
+    ],
+    "exclude_ports": [
+      {
+        "port": 123,
+        "comment": "NTP — синхронизация времени"
+      },
+      {
+        "port": 53,
+        "comment": "DNS"
+      },
+      {
+        "port": 137,
+        "comment": "NetBIOS"
+      },
+      {
+        "port": 138,
+        "comment": "NetBIOS"
+      }
+    ]
+  }
+}
