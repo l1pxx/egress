@@ -108,7 +108,6 @@ namespace Egress
             BuildTitleBar();
             BuildContent();
             BuildTray();
-            ListenForShowSignal();
 
             // таймер обновления
             var timer = new System.Windows.Forms.Timer();
@@ -234,103 +233,6 @@ namespace Egress
             BringToFront();
         }
 
-        /*
-         * Поток ожидания сигнала «покажи окно» от повторного запуска.
-         * Работает, пока окно спрятано в трей: тогда второго окна не
-         * создать, и единственный способ показать интерфейс — этот сигнал.
-         */
-        EventWaitHandle showSignal;
-        Thread showThread;
-
-        void ListenForShowSignal()
-        {
-            try
-            {
-                /*
-                 * Событие создаётся БЕЗ явного ACL и в пространстве Local\:
-                 * оно доступно всем процессам пользователя в его сессии,
-                 * а нам большего не нужно. Явный дескриптор требовал бы
-                 * WRITE_DAC, которого у обычного процесса нет, — конструктор
-                 * падал, и канал пробуждения молча не работал.
-                 */
-                bool createdNew;
-                showSignal = new EventWaitHandle(false, EventResetMode.AutoReset,
-                                                Program.ShowSignalName, out createdNew);
-            }
-            catch { return; }
-
-            showThread = new Thread(() =>
-            {
-                while (true)
-                {
-                    try
-                    {
-                        showSignal.WaitOne();
-                        if (IsDisposed) return;
-
-                        /*
-                         * Без Invoke: окно спрятано (Visible=false), поэтому
-                         * SynchronizingObject окна не пингуется, и Invoke
-                         * мог повиснуть навсегда. Нужна только проверка
-                         * флага и вызов — делаем их в этом же потоке,
-                         * а показ отдаём через BeginInvoke с fallback.
-                         */
-                        try
-                        {
-                            BeginInvoke(new Action(RestoreFromTray));
-                        }
-                        catch (InvalidOperationException) { return; }
-                        catch
-                        {
-                            // очередь недоступна — показываем напрямую
-                            ForceShowWindow();
-                        }
-
-                        /*
-                         * WIN32_EXCEPTION: WinForms BeginInvoke для скрытого
-                         * окна не доставляется, пока не придёт сообщение.
-                         * Будим очередь пустым сообщением.
-                         */
-                        NudgeMessageLoop();
-                    }
-                    catch (ObjectDisposedException) { return; }
-                    catch { }
-                }
-            });
-            showThread.IsBackground = true;
-            showThread.Start();
-        }
-
-        /*
-         * Скрытое окно без видимых дочерних элементов может не получать
-         * сообщений — тогда BeginInvoke не доходит. PostMessage с WM_NULL
-         * заставляет очередь сообщений проснуться.
-         */
-        [DllImport("user32.dll")]
-        static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-
-        void NudgeMessageLoop()
-        {
-            try
-            {
-                if (!IsDisposed && Handle != IntPtr.Zero)
-                    PostMessage(Handle, 0x0000 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero);
-            }
-            catch { }
-        }
-
-        /// <summary>Аварийный показ окна, если BeginInvoke недоступен.</summary>
-        void ForceShowWindow()
-        {
-            try
-            {
-                if (InvokeRequired && !IsHandleCreated) return;
-                Show();
-                Activate();
-            }
-            catch { }
-        }
-
         /// <summary>Текст и состояние иконки в трее.</summary>
         void UpdateTrayIcon()
         {
@@ -346,89 +248,24 @@ namespace Egress
         }
 
         // ──────────────────────────────────────────────────
-        //  Один экземпляр: сигнал уже открытому окну
+        //  Один экземпляр
         // ──────────────────────────────────────────────────
-        /*
-         * Повторный запуск не должен открывать второе окно и не должен
-         * показывать «уже запущен». Он поднимает то окно, которое уже есть.
-         *
-         * Механика: повторный экземпляр находит основное окно по заголовку
-         * в текущей сессии, разворачивает его, отдаёт фокус и выходит.
-         * Никаких окон и сообщений от второго процесса.
-         */
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        static extern IntPtr FindWindow(string cls, string title);
-
-        [DllImport("user32.dll")]
-        static extern bool ShowWindow(IntPtr h, int cmd);
-
-        [DllImport("user32.dll")]
-        static extern bool SetForegroundWindow(IntPtr h);
-
-        [DllImport("user32.dll")]
-        static extern bool IsIconic(IntPtr h);
-
-        [DllImport("user32.dll")]
-        static extern bool IsWindowVisible(IntPtr h);
-
-        const int SW_RESTORE = 9;
-        const int SW_SHOW = 5;
-
         /// <summary>
-        /// Поднимает окно уже работающего экземпляра.
-        /// true — окно было ВИДИМО и поднято; false — окна на экране нет
-        /// (программа в трее), и будить её надо сигналом.
-        /// </summary>
-        internal static bool ActivateExisting()
-        {
-            try
-            {
-                IntPtr h = FindWindow(null, "EGRESS");
-                if (h == IntPtr.Zero) return false;
-
-                /*
-                 * Скрытое окно (Visible=false) находится FindWindow, но
-                 * SW_RESTORE его не показывает: он разворачивает только
-                 * свёрнутое. Именно из-за этого окно не поднималось
-                 * из трея. Поэтому проверяем видимость явно.
-                 */
-                if (!IsWindowVisible(h) && !IsIconic(h)) return false;
-
-                if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
-                else ShowWindow(h, SW_SHOW);
-                SetForegroundWindow(h);
-                return true;
-            }
-            catch { return false; }
-        }
-
-        /// <summary>
-        /// true — программа уже работает; если окно открыто — поднимаем его,
-        /// если спрятано в трей — будим событием, текущий процесс выходит.
+        /// true — программа уже работает; текущий процесс должен выйти.
         /// </summary>
         internal static bool PassToRunning(bool quiet)
         {
-            // окно открыто — просто поднимаем и молчим
-            if (ActivateExisting()) return true;
-
             /*
-             * Окна нет — программа в трее. Будим её именованным событием:
-             * главный процесс сидит на нём в отдельном потоке и по сигналу
-             * показывает окно. Без этого пришлось бы довольствоваться
-             * сообщением «поищите значок».
+             * Просто и предсказуемо: показываем сообщение, что программа
+             * уже открыта, и выходим. Никаких попыток поднять чужое окно
+             * или разбудить его сигналом — на разных токенах (один экземпляр
+             * под админом, второй нет) это ненадёжно и давало ложные сбои.
              */
-            try
-            {
-                EventWaitHandle ev = EventWaitHandle.OpenExisting(Program.ShowSignalName);
-                ev.Set();
-                return true;
-            }
-            catch { }
-
             if (!quiet)
                 MessageBox.Show(
-                    "EGRESS уже работает.\n\n" +
-                    "Кликните по значку EGRESS у часов или на панели задач.",
+                    "EGRESS уже запущен.\n\n" +
+                    "Окно программы открыто — посмотрите на панели задач " +
+                    "или в трее (значок у часов).",
                     "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return true;
         }
@@ -4311,8 +4148,7 @@ namespace Egress
         // ── защита от повторного запуска ──
         static Mutex single;
 
-        /// <summary>Имя именованного события «покажи окно» между экземплярами.</summary>
-        internal const string ShowSignalName = @"Local\EGRESS-show-window";
+
 
         /*
          * Не даёт открыть второе окно: два экземпляра дерутся за один
