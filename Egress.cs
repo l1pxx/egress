@@ -531,7 +531,6 @@ namespace Egress
             KillOrphanEngines();
             engineStarted = false;
             engineStderr.Clear();
-
             try
             {
                 var psi = new ProcessStartInfo();
@@ -4033,6 +4032,13 @@ namespace Egress
             bool autoStart = HasArg(args, "--start");
             bool elevated = HasArg(args, AdminMarker);
 
+            /*
+             * Проверка дубля — ДО UAC: иначе повторный запуск
+             * сначала спрашивал бы права и только потом сообщал,
+             * что программа уже открыта.
+             */
+            if (AlreadyRunning(silent, autoStart)) return;
+
             if (!IsAdmin())
             {
                 if (TryElevate(args)) return;      // уже перезапустились
@@ -4056,6 +4062,36 @@ namespace Egress
             }
 
             Application.Run(new MainForm(silent || autoStart, autoStart));
+        }
+
+        // ── защита от повторного запуска ──
+        static Mutex single;
+
+        /*
+         * Не даёт открыть второе окно: два экземпляра дерутся за один
+         * драйвер WinDivert, и второй движок глушит лог первого.
+         *
+         * Работает по именованному мьютексу, а не по перечню процессов:
+         * так ловится и экземпляр, запущенный от другого пользователя.
+         *
+         * При автозапуске (--silent/--start) второе окно не показываем
+         * и не ругаемся — просто тихо выходим: программа уже работает.
+         */
+        static bool AlreadyRunning(bool silent, bool autoStart)
+        {
+            bool created;
+            single = new Mutex(true, @"Global\EGRESS-single-instance", out created);
+            if (created) return false;
+
+            if (!silent && !autoStart)
+            {
+                MessageBox.Show(
+                    "EGRESS уже запущен.\n\n" +
+                    "Окно программы уже открыто — посмотрите на панели задач " +
+                    "или в трее (значок у часов).",
+                    "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return true;
         }
 
         static bool HasArg(string[] args, string name)
