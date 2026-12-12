@@ -314,14 +314,10 @@ namespace Egress
             btnClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnClose.Click += (s, e) => HideToTray(false);
 
-            // «—» — в панель задач (как обычно), «▼» — в трей
+            // «—» — в панель задач (как обычно)
             var btnMin = MakeTitleButton("—", true);
             btnMin.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnMin.Click += (s, e) => WindowState = FormWindowState.Minimized;
-
-            var btnTray = MakeTitleButton("▼", true);
-            btnTray.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnTray.Click += (s, e) => HideToTray(false);
 
             var btnSettings = MakeTitleButton("⚙", true);
             btnSettings.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -333,7 +329,6 @@ namespace Egress
 
             titleBar.Controls.Add(btnClose);
             titleBar.Controls.Add(btnMin);
-            titleBar.Controls.Add(btnTray);
             titleBar.Controls.Add(btnSettings);
             titleBar.Controls.Add(btnLogs);
 
@@ -343,8 +338,6 @@ namespace Egress
                 btnClose.Location = new Point(right - 32, 4);
                 right -= 38;
                 btnMin.Location = new Point(right - 32, 4);
-                right -= 38;
-                btnTray.Location = new Point(right - 32, 4);
                 right -= 38;
                 btnSettings.Location = new Point(right - 32, 4);
                 right -= 38;
@@ -2558,12 +2551,47 @@ namespace Egress
                 root.RegisterTaskDefinition(
                     TaskName, task, 6, null, null, 3);       // 6 = CreateOrUpdate, 3 = Interactive
 
-                return TaskExists();
+                /*
+                 * Проверяем по ФАКТУ в самом XML, а не по «задача существует»:
+                 * отсутствующее свойство или старый schtasks оставляют
+                 * DisallowStartIfOnBatteries=true, и на ноутбуке автозапуск
+                 * молчит. Возвращаем true только если питание выключено.
+                 */
+                return TaskAllowsBattery(TaskName);
             }
             catch
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Читает XML задачи и проверяет, что запуск разрешён от батареи.
+        /// </summary>
+        static bool TaskAllowsBattery(string name)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("schtasks",
+                    "/Query /TN " + name + " /XML");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+                var p = Process.Start(psi);
+                string xml = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(5000);
+                if (string.IsNullOrEmpty(xml)) return false;
+
+                bool noBattery =
+                    xml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>");
+                bool noStop =
+                    xml.Contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>");
+                bool hasStart = xml.Contains("--start");
+
+                return noBattery && noStop && hasStart;
+            }
+            catch { return false; }
         }
 
         /// <summary>Запускает скрытую команду и возвращает true при коде 0.</summary>
@@ -2606,16 +2634,18 @@ namespace Egress
         // ─────────────────────────────────────────
         //  Сервисы
         // ─────────────────────────────────────────
+        // проверка сервисов: состояние для кнопки «Стоп»
+        volatile bool servicesRunning = false;
+        volatile bool servicesCancel = false;
+
         void BuildServices()
         {
             int y = 0;
 
-            AddTitle("ПРОВЕРКА СЕРВИСОВ", ref y);
-            AddText("Что открывается при текущем обходе", ref y);
+            AddTitle("ПРОВЕРКА СЕРВИСОВ", ref y);            AddText("Что открывается при текущем обходе", ref y);
             y += 8;
 
-            var btn = MakeButton("Проверить всё", true);
-            btn.Location = new Point(0, y);
+            var btn = MakeButton("Проверить всё", true);            btn.Location = new Point(0, y);
             flow.Controls.Add(btn);
 
             var summary = new Label();
@@ -2665,8 +2695,24 @@ namespace Egress
 
             btn.Click += (s, e) =>
             {
-                btn.Enabled = false;
-                btn.Text = "проверяю...";
+                /*
+                 * Одна кнопка — два состояния:
+                 *   «Проверить всё» → запускает проверку
+                 *   «Стоп»          → прерывает её
+                 * Раньше кнопка блокировалась до конца цикла, и одно
+                 * зависшее соединение оставляло вечное «проверяю...».
+                 */
+                if (servicesRunning)
+                {
+                    servicesCancel = true;
+                    btn.Text = "останавливаю...";
+                    btn.Enabled = false;
+                    return;
+                }
+
+                servicesRunning = true;
+                servicesCancel = false;
+                btn.Text = "Стоп";
                 summary.Text = "";
                 summary.ForeColor = C.Dim;
 
@@ -2675,12 +2721,26 @@ namespace Egress
 
                 var th = new Thread(() =>
                 {
-                    int ok = 0, fail = 0;
+                    int ok = 0, fail = 0, skipped = 0;
 
                     for (int i = 0; i < services.Length; i++)
                     {
                         int row = i;
+
+                        // остановка по кнопке — сразу выходим
+                        if (servicesCancel)
+                        {
+                            skipped = services.Length - i;
+                            break;
+                        }
+
                         string st = CheckHostTls(services[i].Host);
+
+                        if (servicesCancel)
+                        {
+                            skipped = services.Length - i;
+                            break;
+                        }
 
                         string shown;
                         Color col;
@@ -2701,7 +2761,7 @@ namespace Egress
                         {
                             fail++;
                             shown = "недоступен";
-                            col = C.Red;
+                            col = ColRedOrYellow(st);
                         }
 
                         try
@@ -2719,17 +2779,34 @@ namespace Egress
                         catch { }
                     }
 
+                    bool stopped = servicesCancel;
+
                     try
                     {
                         grid.BeginInvoke(new Action(() =>
                         {
-                            summary.Text = "работает " + ok + " из " +
-                                           (ok + fail) +
-                                           (fail > 0 ? "  (проблем: " + fail + ")" : "");
-                            summary.ForeColor = fail == 0 ? C.Green : C.Yellow;
+                            if (stopped)
+                            {
+                                if (skipped > 0)
+                                for (int k = services.Length - skipped; k < services.Length; k++)
+                                    if (k < grid.Rows.Count)
+                                        grid.Rows[k].Cells[2].Value = "—";
 
+                                summary.Text = "остановлено";
+                                summary.ForeColor = C.Yellow;
+                            }
+                            else
+                            {
+                                summary.Text = "работает " + ok + " из " +
+                                               (ok + fail) +
+                                               (fail > 0 ? "  (проблем: " + fail + ")" : "");
+                                summary.ForeColor = fail == 0 ? C.Green : C.Yellow;
+                            }
+
+                            servicesRunning = false;
+                            servicesCancel = false;
                             btn.Enabled = true;
-                            btn.Text = "Проверить заново";
+                            btn.Text = "Проверить всё";
                             btn.Invalidate();
                         }));
                     }
@@ -2738,6 +2815,12 @@ namespace Egress
                 th.IsBackground = true;
                 th.Start();
             };
+        }
+
+        /// <summary>Красный для явной ошибки, жёлтый для отказа — визуальная разница.</summary>
+        static Color ColRedOrYellow(string st)
+        {
+            return st.Contains("отказ") || st.Contains("сброс") ? C.Yellow : C.Red;
         }
 
         DataGridView MakeGrid()
@@ -3585,8 +3668,18 @@ namespace Egress
                 {
                     ssl.ReadTimeout = 4000;
                     ssl.WriteTimeout = 4000;
-                    ssl.AuthenticateAsClient(host, null,
+
+                    /*
+                     * AuthenticateAsClient сам по себе не имеет таймаута:
+                     * ReadTimeout на SslStream от зависшего рукопожатия
+                     * не спасает. На «мёртвом» хосте (iptables DROP)
+                     * проверка висела вечно, и кнопка оставалась
+                     * в «проверяю...». Отдельный таймаут решает это.
+                     */
+                    var auth = ssl.AuthenticateAsClientAsync(host, null,
                         System.Security.Authentication.SslProtocols.Tls12, false);
+                    if (!auth.Wait(4000))
+                        return "таймаут";
                 }
 
                 sw.Stop();
