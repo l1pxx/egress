@@ -56,6 +56,8 @@ namespace Egress
         DateTime startedAt;
         int connectionCount = 0;
         bool running = false;
+        bool engineStarted = false;          // движок успешно запущен нами
+        readonly List<string> engineStderr = new List<string>();
 
         // лог
         RichTextBox logBox;
@@ -360,9 +362,28 @@ namespace Egress
                 return;
             }
 
+            /*
+             * Без прав администратора драйвер не открыть: движок
+             * умирает на WinDivertOpen с кодом 5 (отказано в доступе),
+             * а кнопка молча откатывается. Проверяем заранее.
+             */
+            if (!Program.IsAdmin())
+            {
+                MessageBox.Show(
+                    "Для включения нужны права администратора.\n\n" +
+                    "Драйвер WinDivert не открывается без них — движок " +
+                    "сразу завершится с ошибкой «отказано в доступе».\n\n" +
+                    "Перезапустить EGRESS от имени администратора?",
+                    "EGRESS", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                RelaunchAsAdmin();
+                return;
+            }
+
             // убираем движки от прошлых запусков, иначе они
             // перехватывают пакеты и лог молчит
             KillOrphanEngines();
+            engineStarted = false;
+            engineStderr.Clear();
 
             try
             {
@@ -381,17 +402,13 @@ namespace Egress
                 engine.OutputDataReceived += OnEngineOutput;
                 engine.ErrorDataReceived += OnEngineOutput;
                 engine.EnableRaisingEvents = true;
-                engine.Exited += (s, e) => BeginInvoke(new Action(() =>
-                {
-                    running = false;
-                    powerBtn.Active = false;
-                    
-                }));
+                engine.Exited += (s, e) => BeginInvoke(new Action(OnEngineDied));
                 engine.Start();
                 engine.BeginOutputReadLine();
                 engine.BeginErrorReadLine();
 
                 running = true;
+                engineStarted = true;
                 startedAt = DateTime.Now;
                 connectionCount = 0;
 
@@ -416,10 +433,97 @@ namespace Egress
             if (powerBtn != null) powerBtn.Active = false;
         }
 
+        /*
+         * Движок завершился. Раньше здесь только гасилась кнопка —
+         * пользователь видел «нажал и не включилось» без причины.
+         * Теперь показываем, что именно сказал движок.
+         */
+        void OnEngineDied()
+        {
+            running = false;
+            powerBtn.Active = false;
+
+            // выход по нашей команде (ВЫКЛ) — молчим
+            if (!engineStarted) return;
+
+            string why = "";
+            lock (engineStderr)
+            {
+                for (int i = engineStderr.Count - 1; i >= 0; i--)
+                {
+                    string l = engineStderr[i];
+                    if (l.IndexOf("failed", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        l.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0)
+                    { why = l.Trim(); break; }
+                }
+            }
+
+            string text = "Движок завершился и обход не работает.";
+            if (why.Contains("WinDivertOpen failed: 5"))
+            {
+                text += "\n\nДрайвер WinDivert не пустил: отказано в доступе.\n" +
+                        "Нужен запуск от имени администратора.";
+            }
+            else if (why.Contains("WinDivertOpen failed: 577"))
+            {
+                text += "\n\nДрайвер WinDivert не подписан или заблокирован Windows.";
+            }
+            else if (why.Length > 0)
+            {
+                text += "\n\n" + why;
+            }
+            else
+            {
+                text += "\n\nПричина неизвестна. Полный вывод — в журнале (☰).";
+            }
+
+            MessageBox.Show(text, "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
+        /*
+         * Перезапуск программы от имени администратора.
+         * UAC спросит подтверждение; если пользователь откажется,
+         * вернётся ошибка 1223 — тогда просто выходим.
+         */
+        void RelaunchAsAdmin()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo();
+                psi.FileName = Application.ExecutablePath;
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                Process.Start(psi);
+                Close();
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // отказ в UAC — остаёмся как есть, кнопка просто не включит
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Не удалось перезапустить от администратора:\n" + ex.Message,
+                                "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
         void OnEngineOutput(object sender, DataReceivedEventArgs e)
         {
             if (e.Data == null) return;
             string line = e.Data;
+
+            /*
+             * Ошибки движка идут в stderr — запоминаем их последними,
+             * чтобы при смерти показать причину, а не голую кнопку.
+             */
+            if (sender == engine)
+            {
+                lock (engineStderr)
+                {
+                    engineStderr.Add(line);
+                    if (engineStderr.Count > 40) engineStderr.RemoveAt(0);
+                }
+            }
 
             // считаем соединения
             if (line.Contains("SNI="))
@@ -2717,14 +2821,7 @@ namespace Egress
 
         bool IsAdmin()
         {
-            try
-            {
-                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
-                var pr = new System.Security.Principal.WindowsPrincipal(id);
-                return pr.IsInRole(
-                    System.Security.Principal.WindowsBuiltInRole.Administrator);
-            }
-            catch { return false; }
+            return Program.IsAdmin();
         }
 
         bool IsProxyEnabled()
@@ -3645,12 +3742,78 @@ namespace Egress
     // ══════════════════════════════════════════════════════════
     static class Program
     {
+        /*
+         * Без прав администратора драйвер WinDivert не открывается,
+         * и обход не работает. Поэтому при старте:
+         *   - если прав нет — сразу перезапускаемся через UAC (runas);
+         *   - если пользователь отказался — показываем причину и работаем
+         *     в режиме просмотра (кнопка честно скажет, чего не хватает).
+         *
+         * Манифест requireAdministrator намеренно не ставим: UAC-запрос
+         * нужен один раз и с объяснением, а не при каждом двойном клике.
+         */
+        const string AdminMarker = "--elevated";
+
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            if (!IsAdmin())
+            {
+                if (TryElevate()) return;      // уже перезапустились
+
+                // отказались от UAC — объясняем, почему обход не включится
+                MessageBox.Show(
+                    "EGRESS запущен без прав администратора.\n\n" +
+                    "Обход не сможет включиться: драйвер WinDivert требует " +
+                    "повышенных прав и вернёт «отказано в доступе».\n\n" +
+                    "Закройте программу и запустите её командой " +
+                    "«Запуск от имени администратора».",
+                    "EGRESS — нужны права администратора",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
             Application.Run(new MainForm());
+        }
+
+        internal static bool IsAdmin()
+        {
+            try
+            {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var pr = new System.Security.Principal.WindowsPrincipal(id);
+                return pr.IsInRole(
+                    System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch { return false; }
+        }
+
+        /*
+         * Перезапуск того же exe через runas.
+         * Возвращает true, если новый процесс стартовал (текущий можно закрыть).
+         */
+        static bool TryElevate()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo();
+                psi.FileName = Application.ExecutablePath;
+                psi.Arguments = AdminMarker;
+                psi.UseShellExecute = true;
+                psi.Verb = "runas";
+                Process.Start(psi);
+                return true;
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                return false;   // 1223 — пользователь нажал «Нет» в UAC
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 }
