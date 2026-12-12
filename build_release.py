@@ -48,8 +48,8 @@ def check():
     for d in RUNTIME_DIRS:
         if not os.path.isdir(os.path.join(BASE, d)):
             missing.append(d + "/")
-    if not os.path.exists(os.path.join(BASE, "razapp.py")):
-        missing.append("razapp.py")
+    if not os.path.exists(os.path.join(BASE, "app", "razapp.py")):
+        missing.append("app/razapp.py")
     return missing
 
 
@@ -64,27 +64,31 @@ def build():
         "--distpath", DIST,
         "--workpath", BUILD,
         # скрытые импорты для WebView2
+        "--paths", BASE,                 # корень проекта для пакетов
         "--hidden-import", "webview.platforms.edgechromium",
         "--hidden-import", "clr_loader",
         "--hidden-import", "pythonnet",
-        # модули приложения (динамический импорт PyInstaller не видит)
-        "--hidden-import", "razpick",
-        "--hidden-import", "razcheck",
-        "--hidden-import", "razenv",
-        "--hidden-import", "razautostart",
-        "--hidden-import", "razsettings",
-        "--hidden-import", "raztray",
-        "--hidden-import", "razhosts",
-        "--hidden-import", "razcerts",
-        "--hidden-import", "razdiag",
-        "--hidden-import", "razdiag2",
-        "--hidden-import", "razdiag3",
+        # пакеты приложения
+        "--hidden-import", "app",
+        "--hidden-import", "net",
+        "--hidden-import", "system",
+        # модули (PyInstaller не видит динамический импорт)
+        "--hidden-import", "app.raztray",
+        "--hidden-import", "app.razdiag",
+        "--hidden-import", "net.razpick",
+        "--hidden-import", "net.razcheck",
+        "--hidden-import", "net.razmedia",
+        "--hidden-import", "system.razenv",
+        "--hidden-import", "system.razautostart",
+        "--hidden-import", "system.razsettings",
+        "--hidden-import", "system.razhosts",
+        "--hidden-import", "system.razcerts",
         # .NET-зависимости pythonnet: без них onedir не находит
         # Python.Runtime.dll и падает на старте
         "--collect-all", "pythonnet",
         "--collect-all", "clr_loader",
         "--collect-all", "webview",
-        "razapp.py",
+        "app/razapp.py",
     ]
     print("  сборка...")
     r = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True,

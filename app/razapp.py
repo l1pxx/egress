@@ -20,12 +20,18 @@ import threading
 import time
 
 import webview
-import raztray
-import razhosts
-import razcerts
-import razenv
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+# приложение лежит в app/, данные — в корне проекта
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# чтобы пакеты app/net/system находились при запуске из любого места
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+
+from app import raztray
+from system import razhosts
+from system import razcerts
+from system import razenv
 
 # В собранном PyInstaller exe файлы распаковываются в sys._MEIPASS,
 # а рабочие данные (списки, конфиги) лежат рядом с exe.
@@ -49,11 +55,11 @@ UI = next((p for p in _ui_candidates if os.path.exists(p)), _ui_candidates[0])
 sys.path.insert(0, APP_DIR)
 sys.path.insert(0, RES_DIR)
 try:
-    import razcheck
+    from net import razcheck
 except ImportError:
     razcheck = None
 try:
-    import razpick
+    from net import razpick
 except ImportError:
     razpick = None
 
@@ -917,7 +923,7 @@ class Api:
     def get_settings(self):
         """Текущие настройки движка из config/engine.json."""
         try:
-            import razsettings
+            from system import razsettings
             data = razsettings.load(APP_DIR)
             return {"ok": True, "settings": data,
                     "ports_text": razsettings.ports_text(data)}
@@ -927,7 +933,7 @@ class Api:
     def save_settings(self, data):
         """Сохраняет настройки движка. Применяются при следующем старте."""
         try:
-            import razsettings
+            from system import razsettings
             ok, err = razsettings.save(APP_DIR, data)
             log_to_file("настройки сохранены: %s" % ("да" if ok else err))
             return {"ok": ok, "error": err}
@@ -937,7 +943,7 @@ class Api:
     def save_voice_ports(self, ports):
         """Меняет список голосовых UDP-портов: [[from, to], ...]"""
         try:
-            import razsettings
+            from system import razsettings
             ok, err = razsettings.save_ports(APP_DIR, ports)
             log_to_file("голосовые порты: %s" % ("обновлены" if ok else err))
             return {"ok": ok, "error": err}
@@ -999,7 +1005,7 @@ class Api:
     # ---------------------------------------------------------- автозапуск
     def get_autostart(self):
         try:
-            import razautostart
+            from system import razautostart
             enabled, info = razautostart.status()
             return {"enabled": enabled, "error": "" if enabled else info[:120]}
         except Exception as e:
@@ -1007,7 +1013,7 @@ class Api:
 
     def set_autostart(self, on):
         try:
-            import razautostart
+            from system import razautostart
             if on:
                 ok, msg = razautostart.register(exe_path=sys.executable
                                                 if getattr(sys, "frozen", False) else None,
@@ -1133,12 +1139,8 @@ def main():
 
 
 import sys as _sys
-if '--diag3' in _sys.argv:
-    import razdiag3
-    _sys.exit(0)
-
 if '--diag' in _sys.argv:
-    import razdiag
+    from app import razdiag
     razdiag.run_diag()
     _sys.exit(0)
 
