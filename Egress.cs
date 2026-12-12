@@ -108,6 +108,7 @@ namespace Egress
             BuildTitleBar();
             BuildContent();
             BuildTray();
+            ListenForShowSignal();
 
             // таймер обновления
             var timer = new System.Windows.Forms.Timer();
@@ -233,6 +234,95 @@ namespace Egress
             BringToFront();
         }
 
+        /*
+         * Поток ожидания сигнала «покажи окно» от повторного запуска.
+         * Работает, пока окно спрятано в трей: тогда второго окна не
+         * создать, и единственный способ показать интерфейс — этот сигнал.
+         */
+        EventWaitHandle showSignal;
+        Thread showThread;
+
+        void ListenForShowSignal()
+        {
+            try
+            {
+                showSignal = new EventWaitHandle(false, EventResetMode.AutoReset,
+                                                Program.ShowSignalName);
+            }
+            catch { return; }
+
+            showThread = new Thread(() =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        showSignal.WaitOne();
+                        if (IsDisposed) return;
+
+                        /*
+                         * Без Invoke: окно спрятано (Visible=false), поэтому
+                         * SynchronizingObject окна не пингуется, и Invoke
+                         * мог повиснуть навсегда. Нужна только проверка
+                         * флага и вызов — делаем их в этом же потоке,
+                         * а показ отдаём через BeginInvoke с fallback.
+                         */
+                        try
+                        {
+                            BeginInvoke(new Action(RestoreFromTray));
+                        }
+                        catch (InvalidOperationException) { return; }
+                        catch
+                        {
+                            // очередь недоступна — показываем напрямую
+                            ForceShowWindow();
+                        }
+
+                        /*
+                         * WIN32_EXCEPTION: WinForms BeginInvoke для скрытого
+                         * окна не доставляется, пока не придёт сообщение.
+                         * Будим очередь пустым сообщением.
+                         */
+                        NudgeMessageLoop();
+                    }
+                    catch (ObjectDisposedException) { return; }
+                    catch { }
+                }
+            });
+            showThread.IsBackground = true;
+            showThread.Start();
+        }
+
+        /*
+         * Скрытое окно без видимых дочерних элементов может не получать
+         * сообщений — тогда BeginInvoke не доходит. PostMessage с WM_NULL
+         * заставляет очередь сообщений проснуться.
+         */
+        [DllImport("user32.dll")]
+        static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+        void NudgeMessageLoop()
+        {
+            try
+            {
+                if (!IsDisposed && Handle != IntPtr.Zero)
+                    PostMessage(Handle, 0x0000 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch { }
+        }
+
+        /// <summary>Аварийный показ окна, если BeginInvoke недоступен.</summary>
+        void ForceShowWindow()
+        {
+            try
+            {
+                if (InvokeRequired && !IsHandleCreated) return;
+                Show();
+                Activate();
+            }
+            catch { }
+        }
+
         /// <summary>Текст и состояние иконки в трее.</summary>
         void UpdateTrayIcon()
         {
@@ -245,6 +335,77 @@ namespace Egress
                 if (trayToggle != null) trayToggle.Text = running ? "Выключить" : "Включить";
             }
             catch { }
+        }
+
+        // ──────────────────────────────────────────────────
+        //  Один экземпляр: сигнал уже открытому окну
+        // ──────────────────────────────────────────────────
+        /*
+         * Повторный запуск не должен открывать второе окно и не должен
+         * показывать «уже запущен». Он поднимает то окно, которое уже есть.
+         *
+         * Механика: повторный экземпляр находит основное окно по заголовку
+         * в текущей сессии, разворачивает его, отдаёт фокус и выходит.
+         * Никаких окон и сообщений от второго процесса.
+         */
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr FindWindow(string cls, string title);
+
+        [DllImport("user32.dll")]
+        static extern bool ShowWindow(IntPtr h, int cmd);
+
+        [DllImport("user32.dll")]
+        static extern bool SetForegroundWindow(IntPtr h);
+
+        [DllImport("user32.dll")]
+        static extern bool IsIconic(IntPtr h);
+
+        const int SW_RESTORE = 9;
+
+        /// <summary>Поднимает окно уже работающего экземпляра. true — окно найдено.</summary>
+        internal static bool ActivateExisting()
+        {
+            try
+            {
+                IntPtr h = FindWindow(null, "EGRESS");
+                if (h == IntPtr.Zero) return false;
+                if (IsIconic(h)) ShowWindow(h, SW_RESTORE);
+                ShowWindow(h, SW_RESTORE);
+                SetForegroundWindow(h);
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// true — программа уже работает; если окно открыто — поднимаем его,
+        /// если спрятано в трей — будим событием, текущий процесс выходит.
+        /// </summary>
+        internal static bool PassToRunning(bool quiet)
+        {
+            // окно открыто — просто поднимаем и молчим
+            if (ActivateExisting()) return true;
+
+            /*
+             * Окна нет — программа в трее. Будим её именованным событием:
+             * главный процесс сидит на нём в отдельном потоке и по сигналу
+             * показывает окно. Без этого пришлось бы довольствоваться
+             * сообщением «поищите значок».
+             */
+            try
+            {
+                EventWaitHandle ev = EventWaitHandle.OpenExisting(Program.ShowSignalName);
+                ev.Set();
+                return true;
+            }
+            catch { }
+
+            if (!quiet)
+                MessageBox.Show(
+                    "EGRESS уже работает.\n\n" +
+                    "Кликните по значку EGRESS у часов или на панели задач.",
+                    "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
         }
 
         // ──────────────────────────────────────────────────
@@ -282,10 +443,14 @@ namespace Egress
             title.Location = new Point(46, 12);
             titleBar.Controls.Add(title);
 
-            // кнопки справа
+            /*
+             * Крестик НЕ трогает движок: обход должен работать дальше,
+             * окно просто уходит в трей. Движок гасят только кнопка ВЫКЛ
+             * и «Выход» в меню трея.
+             */
             var btnClose = MakeTitleButton("✕", false);
             btnClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnClose.Click += (s, e) => { StopEngine(); Close(); };
+            btnClose.Click += (s, e) => HideToTray(false);
 
             // «—» — в панель задач (как обычно), «▼» — в трей
             var btnMin = MakeTitleButton("—", true);
@@ -501,6 +666,20 @@ namespace Egress
         {
             if (running) return;
 
+            /*
+             * Повторный клик, пока движок поднимается: не глушим и не
+             * запускаем второй. Раньше это давало ложное «завершился».
+             */
+            if (engine != null && !engine.HasExited)
+            {
+                try
+                {
+                    TimeSpan age = DateTime.Now - engine.StartTime;
+                    if (age.TotalSeconds < 5) return;
+                }
+                catch { }
+            }
+
             string exe = Path.Combine(appDir, "egrsplitcore.exe");
             if (!File.Exists(exe))
             {
@@ -571,26 +750,59 @@ namespace Egress
         void StopEngine()
         {
             running = false;
-            if (engine != null && !engine.HasExited)
+            engineStarted = false;          // это наш выход, не авария
+            if (engine != null)
             {
-                try { engine.Kill(); } catch { }
+                try
+                {
+                    if (!engine.HasExited)
+                    {
+                        engine.Kill();
+                        engine.WaitForExit(2000);
+                    }
+                    /*
+                     * Даём дочитать stderr: при Kill() поток чтения ещё может
+                     * не успеть получить строку с причиной, и тогда окно
+                     * ошибки показывало «причина неизвестна».
+                     */
+                    engine.WaitForExit();
+                }
+                catch { }
                 engine = null;
             }
             if (powerBtn != null) powerBtn.Active = false;
+            UpdateTrayIcon();
         }
 
         /*
          * Движок завершился. Раньше здесь только гасилась кнопка —
          * пользователь видел «нажал и не включилось» без причины.
-         * Теперь показываем, что именно сказал движок.
          */
         void OnEngineDied()
         {
             running = false;
             powerBtn.Active = false;
+            UpdateTrayIcon();
 
-            // выход по нашей команде (ВЫКЛ) — молчим
+            /*
+             * Выход по нашей команде (ВЫКЛ, остановка перед перезапуском,
+             * чистка сирот) — молчим. Ложные срабатывания были из-за того,
+             * что флаг ставился уже ПОСЛЕ Kill(), и Exited успевал
+             * прийти раньше.
+             */
             if (!engineStarted) return;
+
+            int code = 0;
+            try { if (engine != null) { engine.Refresh(); code = engine.ExitCode; } }
+            catch { code = -1; }
+
+            /*
+             * Ненулевой код = авария. Ноль или наше собственное
+             * прерывание (чистка сирот из другого окна) — не авария:
+             * раньше это давало ложное «движок завершился» сразу
+             * после нажатия ВКЛ.
+             */
+            if (code == 0 || code == -1) return;
 
             string text = "Движок завершился и обход не работает.\n\n" + EngineDeathText();
 
@@ -626,16 +838,21 @@ namespace Egress
         string EngineDeathText()
         {
             string why = "";
+            string last = "";
             lock (engineStderr)
             {
+                // ищем строку с ошибкой; если её нет — берём последнюю строку
                 for (int i = engineStderr.Count - 1; i >= 0; i--)
                 {
                     string l = engineStderr[i];
+                    if (l.Trim().Length == 0) continue;
+                    if (last.Length == 0) last = l.Trim();
                     if (l.IndexOf("failed", StringComparison.OrdinalIgnoreCase) >= 0 ||
                         l.IndexOf("error", StringComparison.OrdinalIgnoreCase) >= 0)
                     { why = l.Trim(); break; }
                 }
             }
+            if (why.Length == 0) why = last;
 
             if (why.Contains("WinDivertOpen failed: 5"))
                 return "Движок не запустился: драйвер WinDivert не пустил.\n" +
@@ -4034,8 +4251,10 @@ namespace Egress
 
             /*
              * Проверка дубля — ДО UAC: иначе повторный запуск
-             * сначала спрашивал бы права и только потом сообщал,
-             * что программа уже открыта.
+             * сначала спрашивал бы права и только потом будил окно.
+             *
+             * Повторный запуск ничего не открывает сам: он поднимает
+             * уже работающее окно (или будит его из трея) и выходит.
              */
             if (AlreadyRunning(silent, autoStart)) return;
 
@@ -4067,6 +4286,9 @@ namespace Egress
         // ── защита от повторного запуска ──
         static Mutex single;
 
+        /// <summary>Имя именованного события «покажи окно» между экземплярами.</summary>
+        internal const string ShowSignalName = @"Global\EGRESS-show-window";
+
         /*
          * Не даёт открыть второе окно: два экземпляра дерутся за один
          * драйвер WinDivert, и второй движок глушит лог первого.
@@ -4083,14 +4305,8 @@ namespace Egress
             single = new Mutex(true, @"Global\EGRESS-single-instance", out created);
             if (created) return false;
 
-            if (!silent && !autoStart)
-            {
-                MessageBox.Show(
-                    "EGRESS уже запущен.\n\n" +
-                    "Окно программы уже открыто — посмотрите на панели задач " +
-                    "или в трее (значок у часов).",
-                    "EGRESS", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            }
+            // программа уже работает: поднимаем её окно вместо сообщения
+            MainForm.PassToRunning(silent || autoStart);
             return true;
         }
 
