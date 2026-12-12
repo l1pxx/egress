@@ -191,20 +191,41 @@ namespace Egress
                 if (ico != null) return ico;
             }
             catch { }
-            return MakeFallbackIcon();
+            return MakeStateIcon(false);
         }
 
-        static Icon MakeFallbackIcon()
+        /*
+         * Иконка трея по состоянию: красная — выключено, зелёная — работает.
+         *
+         * Раньше иконка всегда была одна (красная E из exe), а UpdateTrayIcon
+         * менял только подсказку — поэтому «ВКЛ» никак не отличался
+         * на глаз. Теперь цвет самый заметный признак состояния.
+         */
+        static Icon MakeStateIcon(bool on)
         {
             var bmp = new Bitmap(32, 32);
             using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
                 g.Clear(Color.Transparent);
-                using (var br = new SolidBrush(C.Red))
-                    g.FillEllipse(br, 1, 1, 30, 30);
+
+                using (var br = new SolidBrush(on ? C.Green : C.Red))
+                    g.FillRectangle(br, 2, 2, 28, 28);
+
+                using (var f = new Font("Segoe UI", 17f, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (var br = new SolidBrush(Color.White))
-                    g.FillRectangle(br, 14, 6, 4, 13);
+                using (var sf = new StringFormat())
+                {
+                    sf.Alignment = StringAlignment.Center;
+                    sf.LineAlignment = StringAlignment.Center;
+                    g.DrawString("E", f, br, new RectangleF(2, 2, 28, 28), sf);
+                }
+
+                // при включении — белая точка, заметная даже на маленьком значке
+                if (on)
+                    using (var br = new SolidBrush(Color.White))
+                        g.FillEllipse(br, 24, 24, 6, 6);
             }
             return Icon.FromHandle(bmp.GetHicon());
         }
@@ -233,7 +254,7 @@ namespace Egress
             BringToFront();
         }
 
-        /// <summary>Текст и состояние иконки в трее.</summary>
+        /// <summary>Текст и цвет иконки в трее по состоянию движка.</summary>
         void UpdateTrayIcon()
         {
             if (tray == null) return;
@@ -242,10 +263,26 @@ namespace Egress
                 string state = running ? "включён" : "выключен";
                 // подсказка ограничена 63 символами
                 tray.Text = ("EGRESS — " + state).Substring(0, Math.Min(63, ("EGRESS — " + state).Length));
+
+                /*
+                 * Иконка пересоздаётся при смене состояния.
+                 * Сравниваем с прошлым, чтобы не дёргать трей зря:
+                 * UpdateTrayIcon вызывается и из UpdateStats каждую секунду.
+                 */
+                if (trayShowsOn != running)
+                {
+                    trayShowsOn = running;
+                    var old = tray.Icon;
+                    tray.Icon = MakeStateIcon(running);
+                    if (old != null) old.Dispose();
+                }
+
                 if (trayToggle != null) trayToggle.Text = running ? "Выключить" : "Включить";
             }
             catch { }
         }
+
+        bool trayShowsOn = false;
 
         // ──────────────────────────────────────────────────
         //  Один экземпляр
@@ -593,7 +630,8 @@ namespace Egress
                 connectionCount = 0;
 
                 powerBtn.Active = true;
-                
+                UpdateTrayIcon();      // иконка в трее сразу становится зелёной
+
             }
             catch (Exception ex)
             {
