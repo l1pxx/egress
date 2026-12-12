@@ -1,5 +1,5 @@
 """
-razhosts.py — управление записями в системном файле hosts.
+egrhosts.py — управление записями в системном файле hosts.
 
 Зачем: некоторые заблокированные серверы обходятся не на уровне
 пакетов, а подменой адреса через hosts. Например превью YouTube
@@ -8,7 +8,7 @@ razhosts.py — управление записями в системном фа
 
 Как работает:
     apply(app_dir)   — добавить записи из config/hosts-fix.txt
-    remove(app_dir)  — убрать все записи RAZBLOCK
+    remove(app_dir)  — убрать все записи EGRESS
     status(app_dir)  — есть ли записи сейчас
 
 Записи помечаются маркером, чтобы их легко было найти и убрать.
@@ -18,8 +18,8 @@ import os
 import subprocess
 import time
 
-MARK_BEGIN = "# >>> RAZBLOCK >>>"
-MARK_END = "# <<< RAZBLOCK <<<"
+MARK_BEGIN = "# >>> EGRESS >>>"
+MARK_END = "# <<< EGRESS <<<"
 
 
 def hosts_path():
@@ -75,7 +75,7 @@ def _write_hosts(text):
 
 
 def _strip_block(text):
-    """Убирает блок RAZBLOCK из текста hosts."""
+    """Убирает блок EGRESS из текста hosts."""
     lines = text.splitlines()
     out = []
     inside = False
@@ -108,7 +108,7 @@ def apply(app_dir):
     text = _read_hosts()
     text = _strip_block(text)
 
-    block = [MARK_BEGIN, "# Записи добавлены RAZBLOCK. Удаляются кнопкой в приложении."]
+    block = [MARK_BEGIN, "# Записи добавлены EGRESS. Удаляются кнопкой в приложении."]
     for ip, host in rules:
         block.append("%s %s" % (ip, host))
     block.append(MARK_END)
@@ -123,7 +123,7 @@ def apply(app_dir):
 
 
 def remove(app_dir):
-    """Убирает все записи RAZBLOCK из hosts."""
+    """Убирает все записи EGRESS из hosts."""
     text = _read_hosts()
     if MARK_BEGIN not in text:
         return {"ok": True, "removed": 0, "error": ""}
@@ -136,7 +136,7 @@ def remove(app_dir):
 
 
 def status(app_dir):
-    """Проверяет, есть ли записи RAZBLOCK в hosts."""
+    """Проверяет, есть ли записи EGRESS в hosts."""
     text = _read_hosts()
     present = MARK_BEGIN in text
     count = 0

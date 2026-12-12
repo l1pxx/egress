@@ -1,5 +1,5 @@
 ﻿"""
-Сборка RAZBLOCK.exe одной командой.
+Сборка EGRESS.exe одной командой.
 
 Что делает:
   1. Проверяет наличие исходников, движка и зависимостей.
@@ -17,11 +17,11 @@ import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 DIST = os.path.join(BASE, "dist")
-APP_NAME = "RAZBLOCK"
+APP_NAME = "EGRESS"
 
 # файлы, которые exe ищет рядом с собой во время работы
 RUNTIME_FILES = [
-    ("razsplitcore.exe", "razsplitcore.exe"),
+    ("egrsplitcore.exe", "egrsplitcore.exe"),
     ("WinDivert.dll", "WinDivert.dll"),
     ("WinDivert64.sys", "WinDivert64.sys"),
 ]
@@ -36,8 +36,8 @@ def check():
     for d in RUNTIME_DIRS:
         if not os.path.isdir(os.path.join(BASE, d)):
             missing.append(d + "/")
-    if not os.path.exists(os.path.join(BASE, "razapp.py")):
-        missing.append("razapp.py")
+    if not os.path.exists(os.path.join(BASE, "egrapp.py")):
+        missing.append("egrapp.py")
     return missing
 
 
@@ -54,14 +54,14 @@ def build():
         "--hidden-import", "clr_loader",
         "--hidden-import", "pythonnet",
         # модули самого приложения — PyInstaller их не видит при динамическом импорте
-        "--hidden-import", "razpick",
-        "--hidden-import", "razcheck",
-        "--hidden-import", "razautostart",
-        "--hidden-import", "razsettings",
-        "--hidden-import", "raztray",
-        "--hidden-import", "razhosts",
-        "--hidden-import", "razcerts",
-        "razapp.py",
+        "--hidden-import", "egrpick",
+        "--hidden-import", "egrcheck",
+        "--hidden-import", "egrautostart",
+        "--hidden-import", "egrsettings",
+        "--hidden-import", "egrtray",
+        "--hidden-import", "egrhosts",
+        "--hidden-import", "egrcerts",
+        "egrapp.py",
     ]
     print(" ".join(cmd))
     r = subprocess.run(cmd, cwd=BASE)
@@ -114,7 +114,7 @@ def main():
     print("Исходники на месте.")
 
     # интерфейс должен лежать внутри exe через --add-data,
-    # но пути в razapp.py относительные — это работает при onefile
+    # но пути в egrapp.py относительные — это работает при onefile
     if not build():
         print("Сборка не удалась")
         return 1
@@ -127,8 +127,8 @@ def main():
     print()
     print("=" * 60)
     print("ГОТОВО: %s (%.1f МБ)" % (exe, size))
-    print("Рядом лежат: razsplitcore.exe, WinDivert.dll, lists, config, patterns, ui")
-    print("Запускать RAZBLOCK.exe от имени администратора.")
+    print("Рядом лежат: egrsplitcore.exe, WinDivert.dll, lists, config, patterns, ui")
+    print("Запускать EGRESS.exe от имени администратора.")
     print("=" * 60)
     return 0
 

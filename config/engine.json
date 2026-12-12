@@ -1,5 +1,5 @@
 {
-  "_comment": "Настройки движка. Правится через вкладку Настройки в RAZBLOCK.",
+  "_comment": "Настройки движка. Правится через вкладку Настройки в EGRESS.",
   "tcp": {
     "port": 443,
     "pattern": "patterns/tls_google.bin",

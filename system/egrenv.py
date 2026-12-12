@@ -1,5 +1,5 @@
 """
-razenv.py — диагностика окружения.
+egrenv.py — диагностика окружения.
 
 Проверяет, что мешает обходу работать. Многие программы ставят
 свои сетевые фильтры и конфликтуют с WinDivert: трафик
@@ -16,7 +16,7 @@ razenv.py — диагностика окружения.
   7. Защищённый DNS (DoH) — мешает подмене через hosts
 
 Запуск:
-    python razenv.py
+    python egrenv.py
 """
 import os
 import re
@@ -80,8 +80,8 @@ def check_windivert():
     loaded = "RUNNING" in out.upper() or "STOP_PENDING" in out.upper()
 
     # работает ли наш движок
-    code2, out2 = run(["tasklist", "/FI", "IMAGENAME eq razsplitcore.exe"])
-    engine = "razsplitcore" in out2.lower()
+    code2, out2 = run(["tasklist", "/FI", "IMAGENAME eq egrsplitcore.exe"])
+    engine = "egrsplitcore" in out2.lower()
 
     if loaded and not engine:
         return False, "ЗАВИС", "Драйвер загружен, а движок не работает. Останавливаю..."

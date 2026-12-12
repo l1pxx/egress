@@ -1,4 +1,4 @@
-; RAZBLOCK — установщик
+; EGRESS — установщик
 ;
 ; Собирает программу в инсталлятор: ярлыки, установка в Program Files,
 ; автозапуск, удаление через «Программы и компоненты».
@@ -6,10 +6,10 @@
 ; Сборка:
 ;   "C:\Users\anima\AppData\Local\Programs\Inno Setup 6\ISCC.exe" installer.iss
 
-#define AppName "RAZBLOCK"
+#define AppName "EGRESS"
 #define AppVersion "1.0"
-#define AppPublisher "RAZBLOCK"
-#define AppExe "RAZBLOCK.exe"
+#define AppPublisher "EGRESS"
+#define AppExe "EGRESS.exe"
 
 [Setup]
 AppId={{8F3A2B71-4C5D-4E9A-9B21-7D6E8F0A1C33}
@@ -20,7 +20,7 @@ DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=output
-OutputBaseFilename=RAZBLOCK-Setup-{#AppVersion}
+OutputBaseFilename=EGRESS-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -38,7 +38,7 @@ Name: "desktopicon"; Description: "Создать ярлык на рабочем
 Name: "autostart"; Description: "Запускать при входе в Windows"; GroupDescription: "Дополнительно:"
 
 [Files]
-Source: "C:\Program Files\RAZBLOCK\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "C:\Program Files\EGRESS\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
@@ -46,7 +46,7 @@ Name: "{group}\Удалить {#AppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Registry]
-Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "RAZBLOCK"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "EGRESS"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Запустить {#AppName}"; \
@@ -64,7 +64,7 @@ Type: filesandordirs; Name: "{app}\logs"
   заменить файл — появляется «Отказано в доступе».
 
   Что делаем:
-    1. Закрываем RAZBLOCK.exe и razsplitcore.exe, если запущены.
+    1. Закрываем EGRESS.exe и egrsplitcore.exe, если запущены.
     2. Останавливаем драйвер WinDivert через sc stop.
     3. Ждём немного, чтобы файл освободился.
   ------------------------------------------------------------------ }
@@ -93,8 +93,8 @@ begin
   Result := True;
 
   { 1. закрываем программу и движок }
-  StopProcess('RAZBLOCK.exe');
-  StopProcess('razsplitcore.exe');
+  StopProcess('EGRESS.exe');
+  StopProcess('egrsplitcore.exe');
 
   { 2. останавливаем драйвер }
   StopDriver();
@@ -108,8 +108,8 @@ begin
   Result := '';
 
   { повторно перед копированием — пользователь мог запустить программу }
-  StopProcess('RAZBLOCK.exe');
-  StopProcess('razsplitcore.exe');
+  StopProcess('EGRESS.exe');
+  StopProcess('egrsplitcore.exe');
   StopDriver();
   Sleep(1000);
 end;

@@ -26,15 +26,6 @@ _*.py
 *.bak
 *.bak2
 
-# тестовые скрипты (для проверок)
-razanf.py
-razfull.py
-razuseful.py
-raztest.py
-razfind.py
-cleanup.py
-build.py
-
 # личные настройки
 config/picked.json
 config/profiles.json

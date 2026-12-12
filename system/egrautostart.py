@@ -1,5 +1,5 @@
 """
-razautostart.py — автозапуск RAZBLOCK при входе в систему.
+egrautostart.py — автозапуск EGRESS при входе в систему.
 
 Что делает:
   register()   — создаёт задачу в Планировщике Windows с правами администратора
@@ -13,20 +13,20 @@ razautostart.py — автозапуск RAZBLOCK при входе в сист�
   без запроса UAC. Задача с «наивысшими правами» запускает тихо.
 
 Запуск из консоли:
-    python razautostart.py on
-    python razautostart.py off
-    python razautostart.py status
+    python egrautostart.py on
+    python egrautostart.py off
+    python egrautostart.py status
 """
 import os
 import subprocess
 import sys
 
-TASK_NAME = "RAZBLOCK"
-APP_NAME = "RAZBLOCK.exe"
+TASK_NAME = "EGRESS"
+APP_NAME = "EGRESS.exe"
 
 
 def app_path():
-    """Полный путь к RAZBLOCK.exe (или к razapp.py при запуске из исходников)."""
+    """Полный путь к EGRESS.exe (или к egrapp.py при запуске из исходников)."""
     if getattr(sys, "frozen", False):
         return os.path.abspath(sys.executable)
     base = os.path.dirname(os.path.abspath(__file__))

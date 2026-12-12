@@ -1,5 +1,5 @@
 /*
- * razstore.h — загрузка стратегий из ПАПКИ.
+ * egrstore.h — загрузка стратегий из ПАПКИ.
  *
  * Каждая стратегия — отдельный .json файл в config/strategies/.
  * Добавил файл -> появилась стратегия. Никакой пересборки.
@@ -10,7 +10,7 @@
  *   3. Если не нашли — берём универсальную (match=all)
  */
 #pragma once
-#include "razstrategy.h"
+#include "egrstrategy.h"
 #include <windows.h>
 #include <map>
 #include <algorithm>

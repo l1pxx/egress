@@ -2,7 +2,7 @@
 Диагностика сборки: показывает, что видит exe изнутри.
 
 Запуск:
-    RAZBLOCK.exe --diag   (выведет в файл diag.txt рядом)
+    EGRESS.exe --diag   (выведет в файл diag.txt рядом)
 """
 import os
 import sys
@@ -57,12 +57,12 @@ def run_diag():
     p("")
     p("=== окружение .NET ===")
     try:
-        import razdiag2
+        import egrdiag2
         import io, contextlib
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             import importlib
-            importlib.reload(razdiag2)
+            importlib.reload(egrdiag2)
         p(buf.getvalue())
     except Exception as e:
         p("  ошибка: %s" % e)

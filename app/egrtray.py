@@ -1,5 +1,5 @@
 ﻿"""
-raztray.py — иконка в области уведомлений Windows.
+egrtray.py — иконка в области уведомлений Windows.
 
 Сделано на чистом ctypes (WinAPI), без сторонних библиотек.
 Умеет:
@@ -152,7 +152,7 @@ def _make_icon(active=False):
 class Tray:
     """Иконка в трее с меню."""
 
-    def __init__(self, title="RAZBLOCK", on_show=None, on_toggle=None,
+    def __init__(self, title="EGRESS", on_show=None, on_toggle=None,
                  on_exit=None, active=False):
         self.title = title
         self.on_show = on_show
@@ -164,7 +164,7 @@ class Tray:
         self._thread = None
         self._stop = False
         self._wndproc = None
-        self._class_name = "RAZBLOCKTray_%d" % id(self)
+        self._class_name = "EGRESSTray_%d" % id(self)
 
     # ---------------- внутреннее ----------------
     def _wnd_proc(self, hwnd, msg, wparam, lparam):
@@ -314,7 +314,7 @@ class Tray:
         self.active = bool(active)
         self._refresh()
 
-    def balloon(self, text, title="RAZBLOCK"):
+    def balloon(self, text, title="EGRESS"):
         if not self.hwnd:
             return
         nid = self._nid()

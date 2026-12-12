@@ -1,8 +1,8 @@
 ﻿"""
-Сборка RAZBLOCK в чистую папку — режим onedir.
+Сборка EGRESS в чистую папку — режим onedir.
 
 Что делает:
-  1. Собирает приложение в папку RAZBLOCK_release\\ (не один exe,
+  1. Собирает приложение в папку EGRESS_release\\ (не один exe,
      а папка: exe + библиотеки + _internal).
   2. Кладёт рядом файлы движка, списки, профили, интерфейс, сертификаты.
   3. Убирает мусор (кэш PyInstaller, старые сборки).
@@ -23,14 +23,14 @@ import subprocess
 import sys
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-RELEASE = os.path.join("C:" + os.sep, "Program Files", "RAZBLOCK")  # .NET не грузится с OneDrive
+RELEASE = os.path.join("C:" + os.sep, "Program Files", "EGRESS")  # .NET не грузится с OneDrive
 BUILD = os.path.join(BASE, "build_release")
 DIST = os.path.join(BASE, "dist_release")
-APP_NAME = "RAZBLOCK"
+APP_NAME = "EGRESS"
 
 # файлы движка и драйвера — лежат рядом с exe
 RUNTIME_FILES = [
-    ("razsplitcore.exe", "razsplitcore.exe"),
+    ("egrsplitcore.exe", "egrsplitcore.exe"),
     ("WinDivert.dll", "WinDivert.dll"),
     ("WinDivert64.sys", "WinDivert64.sys"),
 ]
@@ -48,8 +48,8 @@ def check():
     for d in RUNTIME_DIRS:
         if not os.path.isdir(os.path.join(BASE, d)):
             missing.append(d + "/")
-    if not os.path.exists(os.path.join(BASE, "app", "razapp.py")):
-        missing.append("app/razapp.py")
+    if not os.path.exists(os.path.join(BASE, "app", "egrapp.py")):
+        missing.append("app/egrapp.py")
     return missing
 
 
@@ -73,22 +73,22 @@ def build():
         "--hidden-import", "net",
         "--hidden-import", "system",
         # модули (PyInstaller не видит динамический импорт)
-        "--hidden-import", "app.raztray",
-        "--hidden-import", "app.razdiag",
-        "--hidden-import", "net.razpick",
-        "--hidden-import", "net.razcheck",
-        "--hidden-import", "net.razmedia",
-        "--hidden-import", "system.razenv",
-        "--hidden-import", "system.razautostart",
-        "--hidden-import", "system.razsettings",
-        "--hidden-import", "system.razhosts",
-        "--hidden-import", "system.razcerts",
+        "--hidden-import", "app.egrtray",
+        "--hidden-import", "app.egrdiag",
+        "--hidden-import", "net.egrpick",
+        "--hidden-import", "net.egrcheck",
+        "--hidden-import", "net.egrmedia",
+        "--hidden-import", "system.egrenv",
+        "--hidden-import", "system.egrautostart",
+        "--hidden-import", "system.egrsettings",
+        "--hidden-import", "system.egrhosts",
+        "--hidden-import", "system.egrcerts",
         # .NET-зависимости pythonnet: без них onedir не находит
         # Python.Runtime.dll и падает на старте
         "--collect-all", "pythonnet",
         "--collect-all", "clr_loader",
         "--collect-all", "webview",
-        "app/razapp.py",
+        "app/egrapp.py",
     ]
     print("  сборка...")
     r = subprocess.run(cmd, cwd=BASE, capture_output=True, text=True,
@@ -142,7 +142,7 @@ def clean_release():
             shutil.rmtree(RELEASE)
             print("  старая папка удалена")
         except PermissionError:
-            print("  НЕ УДАЛОСЬ: закройте RAZBLOCK.exe и повторите")
+            print("  НЕ УДАЛОСЬ: закройте EGRESS.exe и повторите")
             return False
     return True
 
@@ -165,7 +165,7 @@ def move_to_release():
 
 def main():
     print("=" * 60)
-    print("  СБОРКА RAZBLOCK (папка, не архив)")
+    print("  СБОРКА EGRESS (папка, не архив)")
     print("=" * 60)
 
     missing = check()
@@ -214,7 +214,7 @@ def main():
     print("  размер: %.1f МБ" % (total / (1024 * 1024)))
     print("=" * 60)
     print()
-    print("  Запуск: RAZBLOCK.exe от имени администратора.")
+    print("  Запуск: EGRESS.exe от имени администратора.")
     print("  Весь интерфейс и настройки пишутся в config/ и logs/.")
     return 0
 

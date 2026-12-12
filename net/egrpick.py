@@ -1,5 +1,5 @@
 ﻿"""
-razpick.py — генератор и проверка стратегий обхода.
+egrpick.py — генератор и проверка стратегий обхода.
 
 Как работает:
   1. Генерирует кандидатов (наборы параметров для движка).
@@ -14,10 +14,10 @@ razpick.py — генератор и проверка стратегий обх�
   --deep   расширенный набор стратегий (~20 мин)
 
 Запуск из консоли:
-    python razpick.py                 быстрый подбор по всем сервисам
-    python razpick.py --all           все хосты
-    python razpick.py --deep          расширенный перебор
-    python razpick.py --only youtube  только один сервис
+    python egrpick.py                 быстрый подбор по всем сервисам
+    python egrpick.py --all           все хосты
+    python egrpick.py --deep          расширенный перебор
+    python egrpick.py --only youtube  только один сервис
 """
 import json
 import os
@@ -31,8 +31,8 @@ import time
 BASE = os.path.dirname(os.path.abspath(__file__))
 
 # Внутри собранного exe (PyInstaller) модуль лежит во временной папке,
-# а рабочие файлы — рядом с RAZBLOCK.exe. Поэтому путь к движку
-# вычисляем так же, как в razapp.py.
+# а рабочие файлы — рядом с EGRESS.exe. Поэтому путь к движку
+# вычисляем так же, как в egrapp.py.
 if getattr(sys, "frozen", False):
     APP_DIR = os.path.dirname(sys.executable)
     RES_DIR = getattr(sys, "_MEIPASS", APP_DIR)
@@ -40,9 +40,9 @@ else:
     APP_DIR = BASE
     RES_DIR = BASE
 
-ENGINE = os.path.join(APP_DIR, "razsplitcore.exe")
+ENGINE = os.path.join(APP_DIR, "egrsplitcore.exe")
 if not os.path.exists(ENGINE):
-    _alt = os.path.join(RES_DIR, "razsplitcore.exe")
+    _alt = os.path.join(RES_DIR, "egrsplitcore.exe")
     if os.path.exists(_alt):
         ENGINE = _alt
 PICKED = os.path.join(APP_DIR, "config", "picked.json")

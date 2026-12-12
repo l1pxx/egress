@@ -1,11 +1,11 @@
 """
-razapp.py — приложение RAZBLOCK (WebView2 + HTML интерфейс).
+egrapp.py — приложение EGRESS (WebView2 + HTML интерфейс).
 
 Интерфейс в ui/index.html, связь с движком через API-класс.
 Все вызовы — из JavaScript через window.pywebview.api.
 
 Запуск:
-    python razapp.py
+    python egrapp.py
     (для работы движка нужны права администратора)
 """
 import json
@@ -28,21 +28,21 @@ BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if BASE not in sys.path:
     sys.path.insert(0, BASE)
 
-from app import raztray
-from system import razhosts
-from system import razcerts
-from system import razenv
+from app import egrtray
+from system import egrhosts
+from system import egrcerts
+from system import egrenv
 
 # В собранном PyInstaller exe файлы распаковываются в sys._MEIPASS,
 # а рабочие данные (списки, конфиги) лежат рядом с exe.
 if getattr(sys, "frozen", False):
-    APP_DIR = os.path.dirname(sys.executable)      # рядом с RAZBLOCK.exe
+    APP_DIR = os.path.dirname(sys.executable)      # рядом с EGRESS.exe
     RES_DIR = getattr(sys, "_MEIPASS", APP_DIR)    # распакованные ресурсы
 else:
     APP_DIR = BASE
     RES_DIR = BASE
 
-EXE = os.path.join(APP_DIR, "razsplitcore.exe")
+EXE = os.path.join(APP_DIR, "egrsplitcore.exe")
 CONFIG = os.path.join(APP_DIR, "config", "profiles.json")
 LISTS = os.path.join(APP_DIR, "lists")
 # интерфейс ищем и в распакованных ресурсах, и рядом с exe
@@ -55,13 +55,13 @@ UI = next((p for p in _ui_candidates if os.path.exists(p)), _ui_candidates[0])
 sys.path.insert(0, APP_DIR)
 sys.path.insert(0, RES_DIR)
 try:
-    from net import razcheck
+    from net import egrcheck
 except ImportError:
-    razcheck = None
+    egrcheck = None
 try:
-    from net import razpick
+    from net import egrpick
 except ImportError:
-    razpick = None
+    egrpick = None
 
 # ------------------------------------------------------------ журнал в файл
 LOG_PATH = os.path.join(APP_DIR, "logs", "app.log")
@@ -468,8 +468,8 @@ class Api:
 
     # ---------------------------------------------------------- проверка
     def run_check(self):
-        if razcheck is None:
-            self._js("setCheckSummary('razcheck.py не найден');")
+        if egrcheck is None:
+            self._js("setCheckSummary('egrcheck.py не найден');")
             return False
         if self.proc:
             self._js("setCheckSummary('остановите движок перед проверкой');")
@@ -483,7 +483,7 @@ class Api:
                 self._js("addCheckRow(%s,%s,%s);" % (
                     json.dumps(host), json.dumps(st), json.dumps(det or "")))
 
-            razcheck.check_all(cb)
+            egrcheck.check_all(cb)
             self._js("setCheckSummary(%s);" % json.dumps(
                 "доступно %d · по имени %d · по адресу %d · DNS %d"
                 % (counts["OK"], counts["SNI"], counts["IP"], counts["DNS"])))
@@ -589,10 +589,10 @@ class Api:
     # ---------------------------------------------------------- подбор
     def get_services(self):
         """Список сервисов для подбора + какие из них сейчас заблокированы."""
-        if razpick is None:
+        if egrpick is None:
             return {"services": []}
         out = []
-        for name, (host, _) in razpick.SERVICES.items():
+        for name, (host, _) in egrpick.SERVICES.items():
             try:
                 ok = check_tls(host, timeout=2.5)
             except Exception:
@@ -612,9 +612,9 @@ class Api:
             return self._pick_start_host(host, deep)
         if self._pick_proc is not None:
             return False
-        if razpick is None:
-            log_to_file("pick_start: модуль razpick недоступен")
-            self._js("pickPhase('модуль подбора не найден (razpick.py)');")
+        if egrpick is None:
+            log_to_file("pick_start: модуль egrpick недоступен")
+            self._js("pickPhase('модуль подбора не найден (egrpick.py)');")
             self._js("pickDone();")
             return False
         if self.proc:
@@ -626,7 +626,7 @@ class Api:
 
         # только выбранные сервисы
         if services:
-            subset = {k: v for k, v in razpick.SERVICES.items() if k in services}
+            subset = {k: v for k, v in egrpick.SERVICES.items() if k in services}
             if not subset:
                 self._js("pickDone();")
                 return False
@@ -639,7 +639,7 @@ class Api:
                 def cb(phase, d):
                     if phase == "engine":
                         self._js("pickProgress(%s);" % json.dumps(d, ensure_ascii=False))
-                data = razpick.pick_all(services=subset, deep=bool(deep),
+                data = egrpick.pick_all(services=subset, deep=bool(deep),
                                         callback=cb,
                                         stop_flag=lambda: self._pick_stop)
                 self._pick_results = data
@@ -647,7 +647,7 @@ class Api:
                 # результат кладём в файл, чтобы не гонять большой JSON через JS
                 picked_path = os.path.join(APP_DIR, "config", "picked.json")
                 try:
-                    razpick.save_results(data, picked_path)
+                    egrpick.save_results(data, picked_path)
                 except Exception as e:
                     log_to_file("save picked: %s" % e)
                 self._js("pickDone();")
@@ -762,15 +762,15 @@ class Api:
         """Подбор для одного домена."""
         if self._pick_proc is not None:
             return False
-        if razpick is None:
-            log_to_file("pick_start: razpick недоступен")
+        if egrpick is None:
+            log_to_file("pick_start: egrpick недоступен")
             self._js("pickPhase('модуль подбора не найден');")
             self._js("pickDone();")
             return False
         if self.proc:
             self._js("pickPhase('остановите движок перед подбором');")
             return False
-        if not hasattr(razpick, "pick_domain"):
+        if not hasattr(egrpick, "pick_domain"):
             self._js("pickPhase('подбор по домену не поддерживается');")
             self._js("pickDone();")
             return False
@@ -796,7 +796,7 @@ class Api:
                         self._pick_results = (d or {}).get("strategies", [])
                         self._js("pickDone();")
 
-                res = razpick.pick_domain(host, deep=bool(deep),
+                res = egrpick.pick_domain(host, deep=bool(deep),
                                           callback=cb, stop_flag=stop)
                 self._pick_results = (res or {}).get("strategies", [])
                 self._js("pickDone();")
@@ -867,7 +867,7 @@ class Api:
     def env_check(self):
         """Проверяет окружение: что мешает обходу."""
         try:
-            results = razenv.run_all(fix=True)
+            results = egrenv.run_all(fix=True)
             log_to_file("диагностика: %d проблем" % sum(1 for r in results if not r["ok"]))
             return {"ok": True, "items": results}
         except Exception as e:
@@ -877,14 +877,14 @@ class Api:
     def certs_status(self):
         """Состояние промежуточных сертификатов."""
         try:
-            return {"ok": True, "items": razcerts.status(APP_DIR)}
+            return {"ok": True, "items": egrcerts.status(APP_DIR)}
         except Exception as e:
             return {"ok": False, "items": [], "error": str(e)[:160]}
 
     def certs_install(self):
         """Ставит недостающие сертификаты."""
         try:
-            r = razcerts.ensure(APP_DIR)
+            r = egrcerts.ensure(APP_DIR)
             log_to_file("сертификаты: установлено %d, уже было %d, ошибок %d"
                         % (len(r.get("installed", [])), r.get("already", 0),
                            len(r.get("failed", []))))
@@ -894,9 +894,9 @@ class Api:
 
     # ---------------------------------------------------------- hosts
     def hosts_status(self):
-        """Проверяет, есть ли записи RAZBLOCK в системном hosts."""
+        """Проверяет, есть ли записи EGRESS в системном hosts."""
         try:
-            return razhosts.status(APP_DIR)
+            return egrhosts.status(APP_DIR)
         except Exception as e:
             return {"present": False, "count": 0, "rules": [],
                     "error": str(e)[:120]}
@@ -904,16 +904,16 @@ class Api:
     def hosts_apply(self):
         """Добавляет записи из config/hosts-fix.txt в системный hosts."""
         try:
-            r = razhosts.apply(APP_DIR)
+            r = egrhosts.apply(APP_DIR)
             log_to_file("hosts: добавлено %s (%s)" % (r.get("added"), r.get("error", "")))
             return r
         except Exception as e:
             return {"ok": False, "error": str(e)[:160]}
 
     def hosts_remove(self):
-        """Убирает записи RAZBLOCK из системного hosts."""
+        """Убирает записи EGRESS из системного hosts."""
         try:
-            r = razhosts.remove(APP_DIR)
+            r = egrhosts.remove(APP_DIR)
             log_to_file("hosts: удалено (%s)" % r.get("error", ""))
             return r
         except Exception as e:
@@ -923,18 +923,18 @@ class Api:
     def get_settings(self):
         """Текущие настройки движка из config/engine.json."""
         try:
-            from system import razsettings
-            data = razsettings.load(APP_DIR)
+            from system import egrsettings
+            data = egrsettings.load(APP_DIR)
             return {"ok": True, "settings": data,
-                    "ports_text": razsettings.ports_text(data)}
+                    "ports_text": egrsettings.ports_text(data)}
         except Exception as e:
             return {"ok": False, "error": str(e)[:160]}
 
     def save_settings(self, data):
         """Сохраняет настройки движка. Применяются при следующем старте."""
         try:
-            from system import razsettings
-            ok, err = razsettings.save(APP_DIR, data)
+            from system import egrsettings
+            ok, err = egrsettings.save(APP_DIR, data)
             log_to_file("настройки сохранены: %s" % ("да" if ok else err))
             return {"ok": ok, "error": err}
         except Exception as e:
@@ -943,8 +943,8 @@ class Api:
     def save_voice_ports(self, ports):
         """Меняет список голосовых UDP-портов: [[from, to], ...]"""
         try:
-            from system import razsettings
-            ok, err = razsettings.save_ports(APP_DIR, ports)
+            from system import egrsettings
+            ok, err = egrsettings.save_ports(APP_DIR, ports)
             log_to_file("голосовые порты: %s" % ("обновлены" if ok else err))
             return {"ok": ok, "error": err}
         except Exception as e:
@@ -1005,21 +1005,21 @@ class Api:
     # ---------------------------------------------------------- автозапуск
     def get_autostart(self):
         try:
-            from system import razautostart
-            enabled, info = razautostart.status()
+            from system import egrautostart
+            enabled, info = egrautostart.status()
             return {"enabled": enabled, "error": "" if enabled else info[:120]}
         except Exception as e:
             return {"enabled": False, "error": str(e)[:120]}
 
     def set_autostart(self, on):
         try:
-            from system import razautostart
+            from system import egrautostart
             if on:
-                ok, msg = razautostart.register(exe_path=sys.executable
+                ok, msg = egrautostart.register(exe_path=sys.executable
                                                 if getattr(sys, "frozen", False) else None,
                                                 silent=True)
             else:
-                ok, msg = razautostart.unregister()
+                ok, msg = egrautostart.unregister()
             log_to_file("автозапуск %s: %s" % ("вкл" if on else "выкл", msg))
             return {"ok": ok, "error": "" if ok else msg}
         except Exception as e:
@@ -1045,8 +1045,8 @@ class Api:
             self._tray.set_active(bool(self.proc))
             return
         try:
-            self._tray = raztray.Tray(
-                title="RAZBLOCK",
+            self._tray = egrtray.Tray(
+                title="EGRESS",
                 on_show=self.show_window,
                 on_toggle=self.toggle_engine,
                 on_exit=self.quit_app,
@@ -1108,7 +1108,7 @@ def main():
 
     api = Api()
     window = webview.create_window(
-        "RAZBLOCK", url=UI, js_api=api,
+        "EGRESS", url=UI, js_api=api,
         width=940, height=740, min_size=(820, 600),
         background_color="#101014",
         frameless=True,          # своя панель заголовка вместо рамки Windows
@@ -1120,11 +1120,11 @@ def main():
 
     # сертификаты ставятся один раз — при первом запуске
     try:
-        _st = razcerts.status(APP_DIR)
+        _st = egrcerts.status(APP_DIR)
         _missing = [c["name"] for c in _st if not c["installed"]]
         if _missing:
             log_to_file("не хватает сертификатов: %s — устанавливаю" % ", ".join(_missing))
-            _r = razcerts.ensure(APP_DIR)
+            _r = egrcerts.ensure(APP_DIR)
             if _r.get("installed"):
                 log_to_file("сертификаты установлены: %s" % ", ".join(_r["installed"]))
             if _r.get("failed"):
@@ -1140,8 +1140,8 @@ def main():
 
 import sys as _sys
 if '--diag' in _sys.argv:
-    from app import razdiag
-    razdiag.run_diag()
+    from app import egrdiag
+    egrdiag.run_diag()
     _sys.exit(0)
 
 if __name__ == "__main__":

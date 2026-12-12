@@ -42,7 +42,7 @@ python build_release.py
 ## Структура
 
 ```
-src/          движок на C++ (razsplitcore.cpp)
+src/          движок на C++ (egrsplitcore.cpp)
               стратегии разбираются из config/strategies/
 app/          модули Python
 ui/           интерфейс (HTML + JS, WebView2)

@@ -1,5 +1,5 @@
 /*
- * razsplitcore.cpp — ядро движка RAZBLOCK.
+ * egrsplitcore.cpp — ядро движка EGRESS.
  *
  * Собственная реализация десинхронизации TCP для обхода DPI.
  * Логика воспроизведена по анализу исходников nfq/desync.c (zapret),
@@ -28,8 +28,8 @@
  *     флаги пересчёта контрольных сумм.
  *
  * Сборка:
- *   cl /O2 /EHsc /std:c++17 /I src\include src\razsplitcore.cpp ^
- *      /Fe:razsplitcore.exe /Fo:build\ /link build\WinDivert.lib ws2_32.lib
+ *   cl /O2 /EHsc /std:c++17 /I src\include src\egrsplitcore.cpp ^
+ *      /Fe:egrsplitcore.exe /Fo:build\ /link build\WinDivert.lib ws2_32.lib
  */
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
@@ -47,12 +47,12 @@
 #include <ctime>
 
 #include "windivert.h"
-#include "razprofile.h"
-#include "razgroups.h"
-#include "razquic.h"
-#include "razstrategy.h"
-#include "razstore.h"
-#include "razactions.h"
+#include "egrprofile.h"
+#include "egrgroups.h"
+#include "egrquic.h"
+#include "egrstrategy.h"
+#include "egrstore.h"
+#include "egractions.h"
 
 // ------------------------------------------------------------------ конфиг
 /*
@@ -317,7 +317,7 @@ static bool load_engine_json(Config &cfg, const std::string &path) {
             }
         }
     }
-    printf("[razsplitcore] правил перенаправления: %zu\n", cfg.redirects.size());
+    printf("[egrsplitcore] правил перенаправления: %zu\n", cfg.redirects.size());
     return true;
 }
 
@@ -808,7 +808,7 @@ static bool apply_redirect(unsigned char *pkt, size_t len, Runtime &rt,
         }
 
         if (verbose)
-            printf("[razsplitcore] перенаправление: %u.%u.%u.%u -> %u.%u.%u.%u\n",
+            printf("[egrsplitcore] перенаправление: %u.%u.%u.%u -> %u.%u.%u.%u\n",
                    (dst >> 24) & 0xFF, (dst >> 16) & 0xFF, (dst >> 8) & 0xFF, dst & 0xFF,
                    (rr.to_ip >> 24) & 0xFF, (rr.to_ip >> 16) & 0xFF,
                    (rr.to_ip >> 8) & 0xFF, rr.to_ip & 0xFF);
@@ -897,7 +897,7 @@ static bool run_steps(const Strategy &st, unsigned char *pkt, size_t plen,
         if (!s.enabled) continue;
         if (!action_supported(s.action)) {
             if (g_verbose)
-                printf("[razsplitcore] неизвестный приём: %s\n", s.action.c_str());
+                printf("[egrsplitcore] неизвестный приём: %s\n", s.action.c_str());
             continue;
         }
 
@@ -1102,7 +1102,7 @@ static bool run_steps(const Strategy &st, unsigned char *pkt, size_t plen,
             if (target.size() != sni.size()) {
                 // длина должна совпадать, иначе структура поедет
                 if (g_verbose)
-                    printf("[razsplitcore] hostfakesplit: длина не совпадает (%zu vs %zu)\n",
+                    printf("[egrsplitcore] hostfakesplit: длина не совпадает (%zu vs %zu)\n",
                            target.size(), sni.size());
                 continue;
             }
@@ -1286,7 +1286,7 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
                               ifi, subi, rt);
         g_count++;
         if (g_verbose || g_count <= 20)
-            printf("[razsplitcore] #%llu SNI=%s стратегия=%s steps=%zu%s\n",
+            printf("[egrsplitcore] #%llu SNI=%s стратегия=%s steps=%zu%s\n",
                    g_count, sni.c_str(), st->name.c_str(),
                    st->steps.size(), drop ? " drop" : "");
         fflush(stdout);
@@ -1371,7 +1371,7 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
                                                      seg1.data(), seg1.size());
         send_raw(p1, ifi, subi, -1, e_ipid0);
         if (g_verbose || g_count <= 20)
-            printf("[razsplitcore] #%llu SNI=%s %s pos=%zu ovl=%zu -> %zu байт\n",
+            printf("[egrsplitcore] #%llu SNI=%s %s pos=%zu ovl=%zu -> %zu байт\n",
                    g_count, sni.c_str(), (grp ? grp->name.c_str() : "default"),
                    pos, ovl, seg1.size());
         fflush(stdout);
@@ -1388,7 +1388,7 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
     send_raw(p2, ifi, subi, -1, e_ipid0);
 
     if (g_verbose || g_count <= 20)
-        printf("[razsplitcore] #%llu SNI=%s pos=%zu ovl=%zu plen=%zu\n",
+        printf("[egrsplitcore] #%llu SNI=%s pos=%zu ovl=%zu plen=%zu\n",
                g_count, sni.c_str(), pos, ovl, plen);
     fflush(stdout);
 }
@@ -1414,7 +1414,7 @@ int main(int argc, char **argv) {
         else if (a == "--ip-id-zero") rt.cfg.ipid_zero = true;
         else if (a == "-v" || a == "--verbose") rt.cfg.verbose = true;
         else if (a == "-h" || a == "--help") {
-            printf("razsplitcore — ядро движка RAZBLOCK\n"
+            printf("egrsplitcore — ядро движка EGRESS\n"
                    "  --port N               порт (443)\n"
                    "  --hosts FILE           домены\n"
                    "  --hosts-exclude FILE   исключения по домену\n"
@@ -1445,13 +1445,13 @@ int main(int argc, char **argv) {
     /*
      * Параметры движка берём из config\engine.json.
      * В коде нет ни TTL, ни повторов, ни списка портов — всё здесь.
-     * Файл правится через интерфейс RAZBLOCK.
+     * Файл правится через интерфейс EGRESS.
      */
     if (load_engine_json(rt.cfg, base + "config\\engine.json")) {
-        printf("[razsplitcore] engine.json загружен: ttl=%d repeats=%d autottl=%d cutoff=%d\n",
+        printf("[egrsplitcore] engine.json загружен: ttl=%d repeats=%d autottl=%d cutoff=%d\n",
                rt.cfg.fake_ttl, rt.cfg.fake_repeats, rt.cfg.autottl, rt.cfg.cutoff);
     } else {
-        printf("[razsplitcore] engine.json не найден — работают значения по умолчанию\n");
+        printf("[egrsplitcore] engine.json не найден — работают значения по умолчанию\n");
     }
 
     auto pick = [&](std::string &val, const char *name) {
@@ -1536,10 +1536,10 @@ int main(int argc, char **argv) {
                 for (auto &c : pat) if (c == '/') c = '\\';
                 rt.cfg.seqovl_pattern = base + pat;
             }
-            printf("[razsplitcore] профиль: %s (%s)\n", ps.active.c_str(),
+            printf("[egrsplitcore] профиль: %s (%s)\n", ps.active.c_str(),
                    pv->get("description", "").c_str());
         } else {
-            printf("[razsplitcore] профиль '%s' не найден в profiles.json\n", ps.active.c_str());
+            printf("[egrsplitcore] профиль '%s' не найден в profiles.json\n", ps.active.c_str());
         }
     }
 
@@ -1548,7 +1548,7 @@ int main(int argc, char **argv) {
         int ni = load_glob(lists_dir, "ipset", nullptr, &rt.ips);
         load_exclude(excl_dir, &rt.host_excl, &rt.ips_excl);
         rt.pattern = load_pattern((base + "patterns\\tls_google.bin").c_str());
-        printf("[razsplitcore] загружено файлов: домены=%d подсети=%d, база=%s\n", nh, ni, base.c_str());
+        printf("[egrsplitcore] загружено файлов: домены=%d подсети=%d, база=%s\n", nh, ni, base.c_str());
     } else {
         pick(rt.cfg.hosts, "lists\\hosts-all.txt");
         pick(rt.cfg.hosts_exclude, "lists\\hosts-exclude.txt");
@@ -1585,13 +1585,13 @@ int main(int argc, char **argv) {
         int nfiles = rt.strategies.load_dir(base + "config\\strategies",
                                             base + "lists");
         if (nfiles > 0) {
-            printf("[razsplitcore] стратегий: %d -> %s\n", nfiles,
+            printf("[egrsplitcore] стратегий: %d -> %s\n", nfiles,
                    rt.strategies.summary().c_str());
             if (!rt.strategies.universal.empty())
-                printf("[razsplitcore] универсальная: %s (обрабатывает всё)\n",
+                printf("[egrsplitcore] универсальная: %s (обрабатывает всё)\n",
                        rt.strategies.universal.front()->name.c_str());
         } else {
-            printf("[razsplitcore] папка config\\strategies пуста или не найдена\n");
+            printf("[egrsplitcore] папка config\\strategies пуста или не найдена\n");
         }
     }
 
@@ -1634,7 +1634,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "WinDivertOpen failed: %lu\n", GetLastError());
         return 1;
     }
-    printf("[razsplitcore] исключено адресов: %d\n", (int)(excl_ips.size() / 22));
+    printf("[egrsplitcore] исключено адресов: %d\n", (int)(excl_ips.size() / 22));
 
     /*
      * Отдельные хендлы для UDP:
@@ -1650,9 +1650,9 @@ int main(int argc, char **argv) {
                  "udp and udp.DstPort == 443 and ip%s", excl_ips.c_str());
         g_wd_udp = WinDivertOpen(ufilter, WINDIVERT_LAYER_NETWORK, 0, 0);
         if (g_wd_udp != INVALID_HANDLE_VALUE) {
-            printf("[razsplitcore] QUIC (UDP/443) включён\n");
+            printf("[egrsplitcore] QUIC (UDP/443) включён\n");
         } else {
-            printf("[razsplitcore] QUIC: не удалось открыть фильтр (%lu)\n", GetLastError());
+            printf("[egrsplitcore] QUIC: не удалось открыть фильтр (%lu)\n", GetLastError());
         }
     }
 
@@ -1660,7 +1660,7 @@ int main(int argc, char **argv) {
     if (rt.cfg.enable_voice) {
         /*
          * Голосовой UDP. Порты и сети берутся из config\engine.json —
-         * в коде их нет. Меняется через вкладку «Настройки» в RAZBLOCK.
+         * в коде их нет. Меняется через вкладку «Настройки» в EGRESS.
          */
         std::string f = "udp and (";
         bool first = true;
@@ -1694,26 +1694,26 @@ int main(int argc, char **argv) {
 
         g_wd_voice = WinDivertOpen(f.c_str(), WINDIVERT_LAYER_NETWORK, 0, 0);
         if (g_wd_voice != INVALID_HANDLE_VALUE) {
-            printf("[razsplitcore] голосовой UDP включён: порты %s\n",
+            printf("[egrsplitcore] голосовой UDP включён: порты %s\n",
                    rt.cfg.voice_ports_text.c_str());
         } else {
-            printf("[razsplitcore] голос: фильтр не открылся (%lu)\n", GetLastError());
+            printf("[egrsplitcore] голос: фильтр не открылся (%lu)\n", GetLastError());
         }
     }
     if (!rt.quic_template.empty()) {
-        printf("[razsplitcore] шаблон QUIC: %zu байт\n", rt.quic_template.size());
+        printf("[egrsplitcore] шаблон QUIC: %zu байт\n", rt.quic_template.size());
     }
 
-    printf("[razsplitcore] фильтр: %s\n", filter);
-    printf("[razsplitcore] домены=%zu исключения=%zu подсети=%zu паттерн=%zu байт\n",
+    printf("[egrsplitcore] фильтр: %s\n", filter);
+    printf("[egrsplitcore] домены=%zu исключения=%zu подсети=%zu паттерн=%zu байт\n",
            rt.hosts.suffix.size() + rt.hosts.exact.size(),
            rt.host_excl.suffix.size() + rt.host_excl.exact.size(),
            rt.ips.v.size(), rt.pattern.size());
     if (rt.hosts.suffix.empty() && rt.ips.v.empty()) {
-        fprintf(stderr, "[razsplitcore] ВНИМАНИЕ: списки пусты, обход работать не будет.\n"
-                        "[razsplitcore] Проверьте файлы в каталоге: %s\n", base.c_str());
+        fprintf(stderr, "[egrsplitcore] ВНИМАНИЕ: списки пусты, обход работать не будет.\n"
+                        "[egrsplitcore] Проверьте файлы в каталоге: %s\n", base.c_str());
     }
-    printf("[razsplitcore] split=%d seqovl=%d fake=%d ttl=%d ipid0=%d mode=%d\n",
+    printf("[egrsplitcore] split=%d seqovl=%d fake=%d ttl=%d ipid0=%d mode=%d\n",
            rt.cfg.split_pos, rt.cfg.seqovl, (int)rt.cfg.use_fake,
            rt.cfg.fake_ttl, (int)rt.cfg.ipid_zero, rt.cfg.seqovl_mode);
     fflush(stdout);
@@ -1824,7 +1824,7 @@ std::vector<unsigned char> buf(65536);
                 // настоящий пакет уходит как есть
                 WinDivertSend(g_wd_udp, ubuf.data(), url, nullptr, &uwa);
                 if (g_verbose)
-                    printf("[razsplitcore] QUIC SNI=%s ip=%u.%u.%u.%u\n",
+                    printf("[egrsplitcore] QUIC SNI=%s ip=%u.%u.%u.%u\n",
                            sni.c_str(), u[16], u[17], u[18], u[19]);
             }
         });
@@ -2030,7 +2030,7 @@ std::vector<unsigned char> buf(65536);
                         if (g_verbose) {
                             size_t pl_off2 = ihl + 8;
                             size_t pl_len2 = vl > pl_off2 ? vl - pl_off2 : 0;
-                            printf("[razsplitcore] медиа: ip=%u.%u.%u.%u:%u размер=%zu повторов=%d\n",
+                            printf("[egrsplitcore] медиа: ip=%u.%u.%u.%u:%u размер=%zu повторов=%d\n",
                                    vb[16], vb[17], vb[18], vb[19], dport, pl_len2, repeats);
                         }
                     }
@@ -2063,7 +2063,7 @@ std::vector<unsigned char> buf(65536);
                 int nfiles = rt.strategies.load_dir(base + "config\\strategies",
                                                     base + "lists");
                 if (nfiles > 0) {
-                    printf("[razsplitcore] стратегии перезагружены: %d файлов\n", nfiles);
+                    printf("[egrsplitcore] стратегии перезагружены: %d файлов\n", nfiles);
                     fflush(stdout);
                 }
             }
@@ -2102,7 +2102,7 @@ std::vector<unsigned char> buf(65536);
                 if (g_verbose) {
                     DWORD e = GetLastError();
                     if (e != ERROR_HOST_UNREACHABLE)
-                        printf("[razsplitcore] redirect send failed: %lu\n", e);
+                        printf("[egrsplitcore] redirect send failed: %lu\n", e);
                 }
             }
             continue;
