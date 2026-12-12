@@ -1,0 +1,16 @@
+{
+  "name": "11-youtube-images",
+  "description": "Превью и миниатюры YouTube (ytimg, ggpht). Без автоподбора: картинки кэшируются, второй попытки у них нет — пришлось бы каждый раз начинать с варианта 1.",
+  "match": "hosts",
+  "items": "hosts-ytimg.txt",
+  "enabled": true,
+  "priority": 110,
+
+  "steps": [
+    { "action": "ipid", "mode": "zero" },
+    { "action": "fake", "sni": "www.google.com", "ttl": 8, "fooling": "ts" },
+    { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+      "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+    { "action": "drop" }
+  ]
+}

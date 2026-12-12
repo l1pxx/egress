@@ -552,6 +552,44 @@ static void fill_pattern(unsigned char *dst, size_t len, const std::vector<unsig
 }
 
 // ------------------------------------------------------------------ логика
+/*
+ * Домен второго уровня: «rr5---sn-x.googlevideo.com» -> «googlevideo.com».
+ *
+ * Зачем: у YouTube каждый видеосервер — отдельное имя (rr1---..., rr3---...).
+ * Счётчик вариантов по полному имени начинал перебор заново на каждом
+ * сервере, и автоподбор почти не двигался. По домену второго уровня
+ * перебор идёт последовательно и осмысленно.
+ *
+ * Учитывает двухчастные зоны: example.co.uk -> co.uk.
+ */
+static std::string base_domain(const std::string &host) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : host) {
+        if (c == '.') { if (!cur.empty()) parts.push_back(cur); cur.clear(); }
+        else cur.push_back(c);
+    }
+    if (!cur.empty()) parts.push_back(cur);
+
+    if (parts.size() <= 2) return host;
+
+    // частые домены из двух частей: .co.uk, .com.au, .org.ru и т.п.
+    static const char *two_part[] = { "co", "com", "org", "net", "gov", "edu", "ac" };
+    const std::string &a = parts[parts.size() - 2];
+    const std::string &b = parts[parts.size() - 1];
+    bool isTwoPart = false;
+    for (const char *p : two_part)
+        if (a == p && b.size() <= 3) { isTwoPart = true; break; }
+
+    size_t take = isTwoPart ? 3 : 2;
+    std::string out;
+    for (size_t i = parts.size() - take; i < parts.size(); i++) {
+        if (!out.empty()) out += ".";
+        out += parts[i];
+    }
+    return out;
+}
+
 static int midsld_offset(const std::string &sni) {
     std::vector<std::string> parts;
     std::string cur;
@@ -1189,7 +1227,15 @@ static void process(unsigned char *pkt, UINT len, WINDIVERT_ADDRESS *wa, Runtime
         if (!st->variants.empty()) {
             static std::map<std::string, std::pair<int, std::time_t>> vtries;
             std::time_t now = std::time(nullptr);
-            auto &slot = vtries[sni];
+
+            /*
+             * Ключ — домен второго уровня, а не полное имя.
+             * Иначе у YouTube каждый видеосервер (rr1---, rr3---, rr5---)
+             * начинал бы перебор с варианта 1 заново, и автоподбор
+             * почти не сдвигался бы с места.
+             */
+            std::string key = base_domain(sni);
+            auto &slot = vtries[key];
 
             // >60 секунд — считаем, что домен остыл, начинаем с начала
             if (slot.second == 0 || now - slot.second > 60) slot.first = 0;

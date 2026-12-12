@@ -12,18 +12,25 @@ youtubeeducation.com
 youtubekids.com
 youtubeembeddedplayer.googleapis.com
 youtubei.googleapis.com
-ytimg.com
-ggpht.com
+
+# Превью и миниатюры вынесены в hosts-ytimg.txt:
+# у них отдельная стратегия 11-youtube-images без автоподбора,
+# потому что картинки не повторяются и кэшируются.
 
 # служебные, через которые отдаётся страница и плеер
 wide-youtube.l.google.com
 youtube-ui.l.google.com
 yt-video-upload.l.google.com
 ytimg.l.google.com
-yt3.googleusercontent.com
 
 # --- видеосерверы (googlevideo) ---
 # Включать в ту же группу, что и страницы — проверено.
 googlevideo.com
 c.youtube.com
 jnn-pa.googleapis.com
+
+# --- скрипты плеера ---
+# Без gstatic.com плеер не грузит основной скрипт, и страница
+# YouTube остаётся полупустой. Раньше он уходил в 01-universal.
+gstatic.com
+www.gstatic.com

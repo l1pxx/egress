@@ -1,0 +1,19 @@
+# hosts-ytimg.txt — превью и миниатюры YouTube.
+#
+# Отдельно от hosts-youtube.txt, потому что у этих доменов
+# автоподбор бессмысленен: картинки запрашиваются один раз,
+# повтора нет — каждый раз выбирался бы вариант 1.
+#
+# Здесь — фиксированный приём, уже проверенный.
+
+ytimg.com
+i.ytimg.com
+i1.ytimg.com
+i2.ytimg.com
+i3.ytimg.com
+i4.ytimg.com
+i9.ytimg.com
+s.ytimg.com
+ggpht.com
+yt3.ggpht.com
+yt3.googleusercontent.com
