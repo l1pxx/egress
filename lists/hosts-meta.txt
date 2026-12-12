@@ -1,0 +1,13 @@
+# hosts-meta.txt — Facebook и Instagram (заблокированы).
+facebook.com
+www.facebook.com
+graph.facebook.com
+m.facebook.com
+web.facebook.com
+fbcdn.net
+fb.com
+instagram.com
+www.instagram.com
+i.instagram.com
+cdninstagram.com
+ig.me

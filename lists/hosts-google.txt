@@ -1,0 +1,18 @@
+# hosts-google.txt — домены Google, общие для многих сервисов.
+# Google использует общий фронт: часть доменов обслуживается теми же адресами.
+
+google.com
+gstatic.com
+googleapis.com
+googleusercontent.com
+gvt1.com
+gvt2.com
+googletagmanager.com
+googlesyndication.com
+googletagservices.com
+googleadservices.com
+doubleclick.net
+
+# проверка связи и DNS-over-HTTPS
+dns.google
+cloudflare-dns.com

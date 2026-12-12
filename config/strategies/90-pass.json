@@ -1,0 +1,11 @@
+{
+  "name": "90-pass",
+  "description": "Не трогать: домены, которые работают без обхода.",
+  "match": "hosts",
+  "items": "hosts-exclude.txt",
+  "enabled": true,
+  "priority": 1000,
+  "steps": [
+    { "action": "send_orig" }
+  ]
+}

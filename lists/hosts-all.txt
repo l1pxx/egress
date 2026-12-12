@@ -1,0 +1,31 @@
+# hosts.txt — домены, к которым применяется десинк.
+# Формат: один домен в строке, поддомены наследуются автоматически.
+# ^host — только точное совпадение (без поддоменов).
+# Комментарии начинаются с #.
+
+# --- YouTube ---
+youtube.com
+youtu.be
+youtube-nocookie.com
+youtubeeducation.com
+youtubekids.com
+youtubeembeddedplayer.googleapis.com
+youtubei.googleapis.com
+ytimg.com
+ggpht.com
+googlevideo.com
+yt3.googleusercontent.com
+wide-youtube.l.google.com
+youtube-ui.l.google.com
+
+# --- Google (служебное, используется как фронт) ---
+google.com
+gstatic.com
+googleapis.com
+googleusercontent.com
+gvt1.com
+gvt2.com
+googletagmanager.com
+
+# --- CDN, который несут сами сервисы ---
+doubleclick.net

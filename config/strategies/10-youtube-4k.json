@@ -1,0 +1,15 @@
+{
+  "name": "10-youtube-4k",
+  "description": "YouTube: страницы, поиск, API, видео 4K и превью (ytimg). Фейк с порчей TCP timestamp.",
+  "match": "hosts",
+  "items": "hosts-youtube.txt",
+  "enabled": true,
+  "priority": 100,
+  "steps": [
+    { "action": "ipid", "mode": "zero" },
+    { "action": "fake", "sni": "www.google.com", "ttl": 8, "fooling": "ts" },
+    { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+      "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+    { "action": "drop" }
+  ]
+}

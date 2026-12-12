@@ -1,0 +1,14 @@
+{
+  "name": "40-twitter-web",
+  "description": "Twitter/X, LinkedIn, SoundCloud: фейк Google + разрез.",
+  "match": "hosts",
+  "items": "hosts-twitter.txt",
+  "enabled": true,
+  "priority": 100,
+  "steps": [
+    { "action": "fake", "sni": "www.google.com", "ttl": 8 },
+    { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+      "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+    { "action": "drop" }
+  ]
+}

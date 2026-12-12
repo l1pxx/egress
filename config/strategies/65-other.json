@@ -1,0 +1,31 @@
+{
+  "name": "65-other",
+  "description": "Прочее: библиотеки, арт, железо, музыка, спорт",
+  "match": "hosts",
+  "items": "hosts-other.txt",
+  "enabled": true,
+  "priority": 65,
+  "steps": [
+    {
+      "action": "ipid",
+      "mode": "zero"
+    },
+    {
+      "action": "fake",
+      "sni": "www.google.com",
+      "ttl": 8,
+      "fooling": "ts"
+    },
+    {
+      "action": "split",
+      "at": "midsld",
+      "to": "pos",
+      "seq": "minus",
+      "seqovl": 568,
+      "pattern": "patterns/tls_google.bin"
+    },
+    {
+      "action": "drop"
+    }
+  ]
+}

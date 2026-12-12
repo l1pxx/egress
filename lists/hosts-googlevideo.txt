@@ -1,0 +1,7 @@
+# hosts-googlevideo.txt — видеосерверы YouTube.
+# Отдельная группа: им нужна ДРУГАЯ стратегия, чем страницам.
+# Проверено: страницам нужен seqovl, а видео проходит только с простым разбиением.
+
+googlevideo.com
+redirector.googlevideo.com
+c.youtube.com

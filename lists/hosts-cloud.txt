@@ -1,0 +1,4 @@
+fex.net
+s3-1.amazonaws.com
+digitalocean.com
+hetzner.com

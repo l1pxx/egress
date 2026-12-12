@@ -1,0 +1,36 @@
+﻿# сборка
+build/
+dist/
+dist_release/
+dist-native/
+output/
+app/
+*.spec
+
+# бинарники
+*.exe
+*.dll
+*.sys
+*.lib
+
+# Python
+__pycache__/
+*.py[cod]
+
+# логи и временное
+logs/
+*.log
+_check.js
+_*.py
+*.bak
+
+# Visual Studio
+*.obj
+*.pdb
+*.ilk
+.vs/
+
+# личные настройки
+config/picked.json
+config/profiles.json
+config/strategies.json

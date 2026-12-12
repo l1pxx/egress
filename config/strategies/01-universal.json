@@ -1,0 +1,13 @@
+{
+  "name": "01-universal",
+  "description": "УНИВЕРСАЛЬНАЯ: обрабатывает ВСЁ — все домены и подсети. Приём: разрез в середине домена + паттерн 568. Проверено на YouTube (видео 4K), Discord, Twitter, Facebook.",
+  "match": "all",
+  "enabled": true,
+  "priority": 10,
+  "steps": [
+    { "action": "ipid", "mode": "zero" },
+    { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+      "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+    { "action": "drop" }
+  ]
+}

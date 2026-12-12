@@ -1,0 +1,18 @@
+# hosts-telegram.txt — Telegram заблокирован целиком (проверено).
+telegram.org
+t.me
+telegram.me
+telegram.dog
+telegra.ph
+telegram-cdn.org
+telesco.pe
+web.telegram.org
+tdesktop.com
+telegram.com
+telegram.dev
+contest.com
+fragment.com
+comments.app
+graph.org
+tg.org
+tg.dev

@@ -1,0 +1,27 @@
+# hosts-twitter.txt — Twitter/X и LinkedIn и SoundCloud (заблокированы).
+# Примечание: x.com в проверке проходил, но twitter.com режется —
+# включаем оба: если фильтр изменится, обход уже готов.
+
+twitter.com
+www.twitter.com
+api.twitter.com
+api.x.com
+mobile.twitter.com
+abs.twimg.com
+pbs.twimg.com
+video.twimg.com
+t.co
+twimg.com
+x.com
+
+# LinkedIn
+linkedin.com
+www.linkedin.com
+lnkd.in
+licdn.com
+
+# SoundCloud
+soundcloud.com
+www.soundcloud.com
+api.soundcloud.com
+sndcdn.com

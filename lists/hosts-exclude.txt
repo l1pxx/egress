@@ -1,0 +1,91 @@
+# hosts-exclude.txt — домены, которые движок НЕ трогает.
+# Здесь только то, что реально работает без обхода.
+#
+# ВАЖНО: список нужно проверять заново при смене провайдера —
+# сюда попало то, что было доступно на момент проверки.
+
+# --- локальное ---
+^localhost
+^127.0.0.1
+
+# --- российские сервисы ---
+yandex.ru
+yandex.com
+ya.ru
+mail.ru
+vk.com
+ok.ru
+ozon.ru
+wildberries.ru
+sberbank.ru
+tinkoff.ru
+gosuslugi.ru
+
+# --- OpenAI, Twitch, Reddit, GitHub: проверено — открыты ---
+openai.com
+chatgpt.com
+twitch.tv
+ttvnw.net
+jtvnw.net
+reddit.com
+redd.it
+github.com
+githubusercontent.com
+
+# --- игры: Steam, Epic, Phasmophobia — проверено, открыты ---
+steampowered.com
+steamcommunity.com
+steamstatic.com
+steamcontent.com
+steamserver.net
+valvesoftware.com
+epicgames.com
+unrealengine.com
+riotgames.com
+leagueoflegends.com
+phasmophobia.com
+kineticgames.com
+kineticgames.co.uk
+photonengine.io
+photoncloud.com
+exitgames.com
+
+# Discord УБРАН из исключений: с 2026-12 он блокируется,
+# и его надо обрабатывать стратегией.
+
+# --- реклама и трекеры ---
+# Реклама не блокируется DPI — обходить её незачем.
+# Раньше googleads.g.doubleclick.net попадал в 01-universal и
+# обрабатывался фейками впустую (6 соединений за минуту).
+doubleclick.net
+googleadservices.com
+googlesyndication.com
+google-analytics.com
+googletagmanager.com
+googletagservices.com
+adservice.google.com
+pagead2.googlesyndication.com
+ads.yahoo.com
+amazon-adsystem.com
+criteo.com
+criteo.net
+taboola.com
+outbrain.com
+scorecardresearch.com
+quantserve.com
+adnxs.com
+rubiconproject.com
+pubmatic.com
+openx.net
+
+# --- Unity Gaming Services (Phasmophobia и другие игры на Unity) ---
+# Проверено: работают без обхода. Обработка фейками их ЛОМАЕТ.
+unity.com
+unity3d.com
+services.api.unity.com
+player-auth.services.api.unity.com
+cloud-save.services.api.unity.com
+economy.services.api.unity.com
+lobby.services.api.unity.com
+relay.services.api.unity.com
+cloud-code.services.api.unity.com

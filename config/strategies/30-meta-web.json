@@ -1,0 +1,14 @@
+{
+  "name": "30-meta-web",
+  "description": "Facebook и Instagram: фейк Google + разрез.",
+  "match": "hosts",
+  "items": "hosts-meta.txt",
+  "enabled": true,
+  "priority": 100,
+  "steps": [
+    { "action": "fake", "sni": "www.google.com", "ttl": 8 },
+    { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+      "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+    { "action": "drop" }
+  ]
+}

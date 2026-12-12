@@ -1,0 +1,31 @@
+{
+  "name": "64-dev",
+  "description": "Разработка: Copilot, Notepad++, Refactoring Guru",
+  "match": "hosts",
+  "items": "hosts-dev.txt",
+  "enabled": true,
+  "priority": 64,
+  "steps": [
+    {
+      "action": "ipid",
+      "mode": "zero"
+    },
+    {
+      "action": "fake",
+      "sni": "www.google.com",
+      "ttl": 8,
+      "fooling": "ts"
+    },
+    {
+      "action": "split",
+      "at": "midsld",
+      "to": "pos",
+      "seq": "minus",
+      "seqovl": 568,
+      "pattern": "patterns/tls_google.bin"
+    },
+    {
+      "action": "drop"
+    }
+  ]
+}

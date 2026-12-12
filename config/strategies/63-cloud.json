@@ -1,0 +1,31 @@
+{
+  "name": "63-cloud",
+  "description": "Облака: FeX, AWS S3, DigitalOcean, Hetzner",
+  "match": "hosts",
+  "items": "hosts-cloud.txt",
+  "enabled": true,
+  "priority": 63,
+  "steps": [
+    {
+      "action": "ipid",
+      "mode": "zero"
+    },
+    {
+      "action": "fake",
+      "sni": "www.google.com",
+      "ttl": 8,
+      "fooling": "ts"
+    },
+    {
+      "action": "split",
+      "at": "midsld",
+      "to": "pos",
+      "seq": "minus",
+      "seqovl": 568,
+      "pattern": "patterns/tls_google.bin"
+    },
+    {
+      "action": "drop"
+    }
+  ]
+}

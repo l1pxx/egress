@@ -1,0 +1,80 @@
+# groups.json — правила по группам доменов.
+#
+# Один запуск движка, несколько стратегий. Трафик распределяется
+# по группам: каждому домену достаётся своя стратегия.
+#
+# Поля группы:
+#   name       название
+#   hosts      файл списка доменов (из lists/)
+#   enabled    включена ли группа
+#   split_pos  позиция разреза: "midsld" | "sni" | "endhost" | число
+#   seqovl     перекрытие sequence
+#   mode       1 = seqovl + оригинал, 0 = два сегмента
+#   fake       отправлять фейковый ClientHello
+#   fake_sni   SNI фейка
+#   fake_ttl   TTL фейка
+#   ip_id_zero обнулять IP identification
+#
+# Правило работает так: если SNI попадает в hosts группы,
+# применяется стратегия этой группы. Иначе — профиль по умолчанию.
+#
+# ВАЖНО: googlevideo.com входит в ту же группу, что youtube.com.
+# Проверено на эталонной конфигурации: один и тот же приём
+# (midsld + seqovl 568) работает и для страницы, и для видеопотока.
+
+{
+  "groups": [
+    {
+      "name": "youtube",
+      "description": "YouTube целиком: страницы, API, картинки и видеопоток googlevideo",
+      "hosts": "hosts-youtube.txt",
+      "enabled": true,
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.google.com",
+      "fake_ttl": 8,
+      "ip_id_zero": true
+    },
+    {
+      "name": "telegram",
+      "description": "Telegram: seqovl в середине домена + фейк Google",
+      "hosts": "hosts-telegram.txt",
+      "enabled": true,
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.google.com",
+      "fake_ttl": 8,
+      "ip_id_zero": false
+    },
+    {
+      "name": "meta",
+      "description": "Facebook и Instagram: seqovl + фейк",
+      "hosts": "hosts-meta.txt",
+      "enabled": true,
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.google.com",
+      "fake_ttl": 8,
+      "ip_id_zero": false
+    },
+    {
+      "name": "twitter",
+      "description": "Twitter/X, LinkedIn, SoundCloud: seqovl + фейк",
+      "hosts": "hosts-twitter.txt",
+      "enabled": true,
+      "split_pos": "midsld",
+      "seqovl": 568,
+      "mode": 1,
+      "fake": true,
+      "fake_sni": "www.google.com",
+      "fake_ttl": 8,
+      "ip_id_zero": false
+    }
+  ]
+}

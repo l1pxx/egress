@@ -1,0 +1,29 @@
+# hosts-youtube.txt — домены YouTube целиком.
+#
+# ВАЖНО: googlevideo.com включён сюда намеренно.
+# Эталонная конфигурация применяет к странице и к видеопотоку
+# ОДНУ И ТУ ЖЕ стратегию (midsld + seqovl 568) — так видео работает.
+# Отдельная стратегия для видео ломает поток.
+
+youtube.com
+youtu.be
+youtube-nocookie.com
+youtubeeducation.com
+youtubekids.com
+youtubeembeddedplayer.googleapis.com
+youtubei.googleapis.com
+ytimg.com
+ggpht.com
+
+# служебные, через которые отдаётся страница и плеер
+wide-youtube.l.google.com
+youtube-ui.l.google.com
+yt-video-upload.l.google.com
+ytimg.l.google.com
+yt3.googleusercontent.com
+
+# --- видеосерверы (googlevideo) ---
+# Включать в ту же группу, что и страницы — проверено.
+googlevideo.com
+c.youtube.com
+jnn-pa.googleapis.com

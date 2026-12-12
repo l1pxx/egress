@@ -1,0 +1,23 @@
+# hosts-generic.txt — домены для универсальной стратегии split-only.
+#
+# Сюда попадает то, что надо обрабатывать, но для чего нет
+# отдельной стратегии. Не включай сюда домены из hosts-exclude.txt.
+
+# --- Telegram ---
+telegram.org
+t.me
+telegram.me
+telesco.pe
+tdesktop.com
+tlgrm.eu
+
+# --- LinkedIn, SoundCloud ---
+linkedin.com
+lnkd.in
+soundcloud.com
+sndcdn.com
+
+# --- прочие заблокированные ---
+protonmail.com
+proton.me
+signal.org

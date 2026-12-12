@@ -1,0 +1,15 @@
+﻿# hosts-discord.txt — Discord и голосовые сервисы.
+# С 2026-12 Discord блокируется по TCP/443 и голосу (UDP).
+
+discord.com
+gateway.discord.gg
+cdn.discordapp.com
+discordapp.com
+discordapp.net
+discord.gg
+discord.media
+discordcdn.com
+discordstatus.com
+discord-activities.com
+discordsays.com
+discordpartygames.com
