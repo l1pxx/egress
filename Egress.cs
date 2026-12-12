@@ -50,13 +50,11 @@ namespace Egress
         Label domainLabel;
         Label ruleLabel;
         Label connLabel;
-        Label uptimeLabel;
 
         // движок
         Process engine;
         DateTime startedAt;
         int connectionCount = 0;
-        Thread readerThread;
         bool running = false;
 
         // лог
