@@ -2563,7 +2563,83 @@ namespace Egress
 
             fillBefore();
 
-            btnRefreshDns.Click += (s, e) => { fillBefore(); dnsNow.Text = "сейчас: " + DnsSummary(); };
+            /*
+             * «Обновить» — перечитывает таблицу.
+             *
+             * Важно: сначала сбрасываем DNS-кеш Windows и опрашиваем
+             * сервер напрямую (QueryDnsDirect), иначе System.Net.Dns
+             * вернёт закешированный старый ответ, и кнопка будет
+             * выглядеть нерабочей.
+             */
+            btnRefreshDns.Click += (s, e) =>
+            {
+                btnRefreshDns.Enabled = false;
+                dnsInfo.ForeColor = C.Dim;
+                dnsInfo.Text = "обновляю...";
+
+                var th = new Thread(() =>
+                {
+                    RunPowershell("Clear-DnsClientCache");
+                    Thread.Sleep(600);
+
+                    // какой сервер сейчас стоит на адаптере
+                    string curSrv = null;
+                    try
+                    {
+                        foreach (var s in ReadDnsState())
+                            if (s.Servers.Length > 0) { curSrv = s.Servers[0]; break; }
+                    }
+                    catch { }
+
+                    // читаем заново: напрямую у сервера, если он известен
+                    var rows = new System.Collections.Generic.List<string[]>();
+                    int stubs = 0;
+                    foreach (var h in dnsTest)
+                    {
+                        string ip = null;
+                        if (curSrv != null) ip = QueryDnsDirect(curSrv, h);
+                        if (ip == null) ip = FirstIp(h);
+
+                        bool stub = IsStubIp(ip);
+                        if (stub) stubs++;
+                        rows.Add(new[] { h, ip, stub ? "заглушка" : "ок" });
+                    }
+
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            dnsGrid.Rows.Clear();
+                            foreach (var r in rows)
+                            {
+                                bool stub = r[2] == "заглушка";
+                                var row = dnsGrid.Rows[dnsGrid.Rows.Add(r[0], r[1], r[2])];
+                                row.Cells[1].Style.ForeColor = stub ? C.Red : C.Green;
+                                row.Cells[2].Style.ForeColor = stub ? C.Red : C.Green;
+                            }
+
+                            if (stubs == 0)
+                            {
+                                dnsInfo.ForeColor = C.Green;
+                                dnsInfo.Text = "✓ Подмена снята: все проверенные домены "
+                                             + "резолвятся в настоящие адреса.";
+                            }
+                            else
+                            {
+                                dnsInfo.ForeColor = C.Yellow;
+                                dnsInfo.Text = "Заглушек: " + stubs + " из " + dnsTest.Length
+                                             + ". Выберите DNS-сервер и нажмите «Применить DNS».";
+                            }
+
+                            dnsNow.Text = "сейчас: " + DnsSummary();
+                            btnRefreshDns.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
 
             btnApplyDns.Click += (s, e) =>
             {
