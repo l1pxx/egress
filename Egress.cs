@@ -4204,19 +4204,37 @@ namespace Egress
          * который не перехвачен.
          */
 
-        /// <summary>DNS-серверы на выбор: пара адресов.</summary>
+        /*
+         * DNS-серверы на выбор.
+         *
+         * На этой сети провайдер перехватывает UDP/53 по АДРЕСУ
+         * назначения: запросы к самым популярным серверам (Cloudflare,
+         * Google, AdGuard, Яндекс) до них не доходят — провайдер
+         * отвечает сам и подсовывает заглушки 8.47.69.x / 8.6.112.x.
+         * Quad9, OpenDNS и менее известные серверы не перехвачены.
+         *
+         * Проверено прямым опросом: 47.69/8.6.112 не вернули.
+         */
         static readonly string[][] DnsChoices = {
-            new[] { "9.9.9.9", "149.112.112.112" },        // Quad9
-            new[] { "1.1.1.1", "1.0.0.1" },                // Cloudflare
-            new[] { "8.8.8.8", "8.8.4.4" },                // Google
-            new[] { "149.112.112.112", "9.9.9.9" }         // Quad9 второй
+            new[] { "9.9.9.9", "149.112.112.112" },          // Quad9
+            new[] { "149.112.112.112", "9.9.9.9" },          // Quad9 (обратный)
+            new[] { "208.67.222.222", "208.67.220.220" },    // OpenDNS
+            new[] { "76.76.2.0", "76.76.10.0" },             // ControlD
+            new[] { "45.90.28.0", "45.90.30.0" },            // NextDNS
+            new[] { "185.228.168.9", "185.228.169.9" },      // CleanBrowsing
+            new[] { "1.1.1.1", "1.0.0.1" },                  // Cloudflare (перехвачен)
+            new[] { "8.8.8.8", "8.8.4.4" }                   // Google (перехвачен)
         };
 
         static readonly string[] DnsChoiceNames = {
-            "Quad9 — 9.9.9.9",
-            "Cloudflare — 1.1.1.1",
-            "Google — 8.8.8.8",
-            "Quad9 второй — 149.112.112.112"
+            "Quad9 — 9.9.9.9 (рекомендую)",
+            "Quad9 — 149.112.112.112",
+            "OpenDNS — 208.67.222.222",
+            "ControlD — 76.76.2.0",
+            "NextDNS — 45.90.28.0",
+            "CleanBrowsing — 185.228.168.9",
+            "Cloudflare — 1.1.1.1 (перехвачен)",
+            "Google — 8.8.8.8 (перехвачен)"
         };
 
         /// <summary>
@@ -4324,8 +4342,30 @@ namespace Egress
             string detail = CheckDnsServer(servers, out clean, out total);
 
             if (clean == 0 && !force)
-                return "✗ Сервер отдаёт заглушки (" + clean + " из " + total +
-                       ").\n" + detail + "\nВыберите другой сервер.";
+            {
+                /*
+                 * Не просто «отдаёт заглушки», а объясняем ПОЧЕМУ
+                 * и что делать. Пользователь иначе думает, что
+                 * программа сломалась.
+                 */
+                bool popular = servers[0] == "1.1.1.1" || servers[0] == "1.0.0.1" ||
+                               servers[0] == "8.8.8.8" || servers[0] == "8.8.4.4";
+
+                var msg = new StringBuilder();
+                msg.AppendLine("✗ Этот сервер перехвачен провайдером (0 из " + total + ").");
+                msg.AppendLine(detail);
+                msg.AppendLine("");
+                if (popular)
+                {
+                    msg.AppendLine("Запрос до " + servers[0] + " не доходит: провайдер");
+                    msg.AppendLine("отвечает сам и подсовывает заглушки. Если поставить");
+                    msg.AppendLine("его, адреса будут те же — установка бесполезна.");
+                    msg.AppendLine("");
+                }
+                msg.Append("Работающие серверы: Quad9, OpenDNS, ControlD, "
+                         + "NextDNS, CleanBrowsing.");
+                return msg.ToString();
+            }
 
             // снимок для отката
             if (dnsBackup.Count == 0) dnsBackup.AddRange(ReadDnsState());
