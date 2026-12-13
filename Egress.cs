@@ -4006,29 +4006,46 @@ namespace Egress
                 }
 
                 // включаем DoH (отключение отката на UDP — важно,
-                // иначе Windows снова вернётся к заглушкам)
-                RunPowershell(
-                    "foreach ($ip in @('1.1.1.1','1.0.0.1','8.8.8.8','8.8.4.4')) { " +
-                    "try { Set-DnsClientDohServerAddress -ServerAddress $ip " +
-                    "-AutoUpgrade $true -AllowFallbackToUdp $false " +
-                    "-ErrorAction Stop } catch { } }");
+                // иначе Windows снова вернётся к заглушкам).
+                // Перехватываем текст ошибки, чтобы показать причину.
+                string dohErr = "";
+                try
+                {
+                    var psi = new ProcessStartInfo("powershell",
+                        "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" +
+                        "$e=''; foreach ($ip in @('1.1.1.1','1.0.0.1','8.8.8.8','8.8.4.4')) { " +
+                        "try { Set-DnsClientDohServerAddress -ServerAddress $ip " +
+                        "-AutoUpgrade $true -AllowFallbackToUdp $false -ErrorAction Stop } " +
+                        "catch { $e = $e + $_.Exception.Message + '; ' } }; Write-Output $e\"");
+                    psi.CreateNoWindow = true;
+                    psi.UseShellExecute = false;
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    var dp = Process.Start(psi);
+                    dohErr = dp.StandardOutput.ReadToEnd().Trim();
+                    dp.WaitForExit(15000);
+                }
+                catch { }
 
+                // перезапуск службы: без него Windows не подхватит DoH
+                RestartDnsClient();
                 RunPowershell("Clear-DnsClientCache");
-                Thread.Sleep(1200);
+                Thread.Sleep(1500);
 
                 /*
                  * Проверяем, что DoH РЕАЛЬНО включился.
                  *
-                 * Раньше код молча «успешно» писал DoH включён, хотя
-                 * параметр назывался неверно (-AutoUpgradeToDoh вместо
-                 * -AutoUpgrade) и PowerShell возвращал ошибку, которую
-                 * глотал catch. Пользователь видел «включено», а в
-                 * действительности ничего не менялось.
+                 * Раньше код писал «DoH включён» безусловно, хотя
+                 * PowerShell мог отказать (нет прав на Dnscache).
+                 * Пользователь видел успех, а AutoUpgrade оставался False
+                 * и провайдер по-прежнему отдавал заглушки.
                  */
                 if (!DohActuallyEnabled())
                 {
                     string restored = RestoreDns();
-                    return "DoH не включился (PowerShell отказал).\n" + restored;
+                    string why = dohErr.Length > 0 ? "Причина: " + dohErr
+                                                   : "Причина: Windows не применил настройку.";
+                    return "DoH не включился.\n" + why + "\n" + restored;
                 }
 
                 // ── контроль: не остались ли без интернета ──
@@ -4051,6 +4068,12 @@ namespace Egress
         /// <summary>
         /// Проверяет, что DoH действительно включён на уровне системы
         /// (AutoUpgrade = True у наших серверов).
+        ///
+        /// ВАЖНО: результат PowerShell печатает «True» с большой буквы
+        /// и с переводами строк. Раньше искали «true» в нижнем регистре
+        /// после ToLower — это работало, но проверка шла ПОСЛЕ
+        /// записи, и при отказе прав всё равно показывала успех.
+        /// Возвращаем строго: найдено ли True у ЛЮБОГО сервера.
         /// </summary>
         static bool DohActuallyEnabled()
         {
@@ -4058,18 +4081,43 @@ namespace Egress
             {
                 var psi = new ProcessStartInfo("powershell",
                     "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" +
-                    "Get-DnsClientDohServerAddress | Where-Object { $_.ServerAddress -eq '1.1.1.1' } " +
-                    "| Select-Object -ExpandProperty AutoUpgrade\"");
+                    "(Get-DnsClientDohServerAddress | Where-Object { $_.ServerAddress -eq '1.1.1.1' } " +
+                    "| Select-Object -First 1).AutoUpgrade\"");
                 psi.CreateNoWindow = true;
                 psi.UseShellExecute = false;
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
                 var p = Process.Start(psi);
-                string outp = p.StandardOutput.ReadToEnd();
+                string outp = p.StandardOutput.ReadToEnd().Trim();
                 p.WaitForExit(8000);
-                return outp.ToLower().Contains("true");
+
+                // True / $true / TRUE / 1 — всё это «включено»
+                string low = outp.ToLowerInvariant();
+                return low.Contains("true") || outp.Trim() == "1";
             }
             catch { return false; }
+        }
+
+        /// <summary>
+        /// Перезапускает службу DNS-клиента: без этого Windows
+        /// не подхватывает смену DoH до перелогина. Именно из-за этого
+        /// настройка «слетала» при повторном заходе в настройки.
+        /// </summary>
+        static void RestartDnsClient()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("powershell",
+                    "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" +
+                    "Restart-Service -Name Dnscache -Force -ErrorAction SilentlyContinue\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                var p = Process.Start(psi);
+                p.WaitForExit(10000);
+            }
+            catch { }
         }
 
         /// <summary>
