@@ -2202,6 +2202,19 @@ namespace Egress
             ForeColor = C.Fg;
             Font = new Font("Segoe UI", 9f);
             DoubleBuffered = true;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.AllPaintingInWmPaint, true);
+
+            /*
+             * Своя рамка вместо системной — как у главного окна.
+             *
+             * Стандартный заголовок Windows (белая полоса с крестиком)
+             * выбивался из тёмного оформления. Теперь у настроек такая
+             * же тёмная шапка с логотипом, как у EGRESS, а системный
+             * заголовок скрыт. Перетаскивание и ресайз — вручную.
+             */
+            FormBorderStyle = FormBorderStyle.None;
+            BuildSettingsTitleBar();
 
             // ── меню слева ──
             nav = new NavPanel();
@@ -2216,7 +2229,7 @@ namespace Egress
 
             // ── содержимое ──
             /*
-             * body прокручивается: раздел «Основные» длиннее окна,
+             * body прокручивается: раздел «Обход» длиннее окна,
              * и без прокрутки нижние блоки (стандартные настройки)
              * оказывались за границей и были недоступны.
              *
@@ -2234,6 +2247,191 @@ namespace Egress
             // позиции задаём вручную
             DoLayout();
             Resize += (s, e) => DoLayout();
+
+            /*
+             * Без системной рамки окно нельзя растянуть мышью.
+             * Ловим WM_NCHITTEST и возвращаем код той грани,
+             * на которой курсор — Windows сама сделает ресайз.
+             */
+            SetStyle(ControlStyles.ResizeRedraw, true);
+        }
+
+        const int WM_NCHITTEST = 0x0084;
+        const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13,
+                  HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16,
+                  HTBOTTOMRIGHT = 17;
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_NCHITTEST)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == 1)   // HTCLIENT
+                {
+                    Point p = PointToClient(new Point(
+                        m.LParam.ToInt32() & 0xFFFF,
+                        (m.LParam.ToInt32() >> 16) & 0xFFFF));
+
+                    const int g = 6;      // толщина зоны захвата
+                    bool left = p.X <= g;
+                    bool right = p.X >= ClientSize.Width - g;
+                    bool top = p.Y <= g;
+                    bool bottom = p.Y >= ClientSize.Height - g;
+
+                    int hit = 0;
+                    if (left && top) hit = HTTOPLEFT;
+                    else if (right && top) hit = HTTOPRIGHT;
+                    else if (left && bottom) hit = HTBOTTOMLEFT;
+                    else if (right && bottom) hit = HTBOTTOMRIGHT;
+                    else if (left) hit = HTLEFT;
+                    else if (right) hit = HTRIGHT;
+                    else if (top) hit = HTTOP;
+                    else if (bottom) hit = HTBOTTOM;
+
+                    if (hit != 0) m.Result = (IntPtr)hit;
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        // ── шапка окна настроек ──
+        Panel sTitleBar;
+
+        // Win32 для перетаскивания окна за свою шапку
+        // (у главного окна такие же объявления в MainForm)
+        [DllImport("user32.dll")]
+        static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        const int WM_NCLBUTTONDOWN = 0xA1;
+        const int HTCAPTION = 0x2;
+
+        void DragSettings(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+            }
+        }
+
+        void BuildSettingsTitleBar()
+        {
+            sTitleBar = new Panel();
+            sTitleBar.Dock = DockStyle.Top;
+            sTitleBar.Height = 40;
+            sTitleBar.BackColor = C.Bg2;
+            sTitleBar.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(C.Line))
+                    e.Graphics.DrawLine(pen, 0, sTitleBar.Height - 1,
+                                        sTitleBar.Width, sTitleBar.Height - 1);
+            };
+
+            // перетаскивание окна за шапку
+            sTitleBar.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    ReleaseCapture();
+                    SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+                }
+            };
+
+            var logo = new Label();
+            logo.Text = "E";
+            logo.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            logo.ForeColor = Color.White;
+            logo.BackColor = C.Red;
+            logo.TextAlign = ContentAlignment.MiddleCenter;
+            logo.Size = new Size(26, 26);
+            logo.Location = new Point(12, 7);
+            logo.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    ReleaseCapture();
+                    SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+                }
+            };
+            sTitleBar.Controls.Add(logo);
+
+            var title = new Label();
+            title.Text = "EGRESS — Настройки";
+            title.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            title.ForeColor = C.Fg;
+            title.AutoSize = true;
+            title.Location = new Point(46, 12);
+            title.MouseDown += (s, e) =>
+            {
+                if (e.Button == MouseButtons.Left)
+                {
+                    ReleaseCapture();
+                    SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+                }
+            };
+            sTitleBar.Controls.Add(title);
+
+            var btnMin = SettingsTitleButton("—");
+            btnMin.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnMin.Click += (s, e) => WindowState = FormWindowState.Minimized;
+
+            var btnMax = SettingsTitleButton("□");
+            btnMax.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnMax.Click += (s, e) =>
+            {
+                WindowState = WindowState == FormWindowState.Maximized
+                    ? FormWindowState.Normal : FormWindowState.Maximized;
+            };
+
+            var btnClose = SettingsTitleButton("✕");
+            btnClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnClose.Click += (s, e) => Close();
+
+            sTitleBar.Controls.Add(btnClose);
+            sTitleBar.Controls.Add(btnMax);
+            sTitleBar.Controls.Add(btnMin);
+
+            sTitleBar.Resize += (s, e) => PlaceSettingsTitleButtons();
+            Controls.Add(sTitleBar);
+            PlaceSettingsTitleButtons();
+        }
+
+        void PlaceSettingsTitleButtons()
+        {
+            if (sTitleBar == null) return;
+            int right = sTitleBar.Width - 8;
+            int idx = 0;
+            foreach (Control c in sTitleBar.Controls)
+            {
+                if (c is Button && c.Text != "E")
+                {
+                    c.Location = new Point(right - 32, 4);
+                    right -= 34;
+                    idx++;
+                    if (idx >= 3) break;
+                }
+            }
+        }
+
+        Button SettingsTitleButton(string text)
+        {
+            var b = new Button();
+            b.Text = text;
+            b.Size = new Size(32, 32);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.BackColor = C.Bg2;
+            b.ForeColor = C.Dim;
+            b.Font = new Font("Segoe UI", 11f);
+            b.Cursor = Cursors.Hand;
+            b.TabStop = false;
+            b.MouseEnter += (s, e) => { b.ForeColor = C.Fg; b.BackColor = C.Bg3; };
+            b.MouseLeave += (s, e) => { b.ForeColor = C.Dim; b.BackColor = C.Bg2; };
+            return b;
         }
 
         void DoLayout()
@@ -2242,12 +2440,20 @@ namespace Egress
             int w = ClientSize.Width;
             int h = ClientSize.Height;
 
+            /*
+             * Высота своей шапки: FormBorderStyle.None убрал
+             * системный заголовок, значит навигация и содержимое
+             * начинаются ниже панели с логотипом.
+             */
+            int top = sTitleBar != null ? sTitleBar.Height : 0;
+            int inner = Math.Max(10, h - top);
+
             if (nav != null)
-                nav.Bounds = new Rectangle(0, 0, navW, h);
+                nav.Bounds = new Rectangle(0, top, navW, inner);
 
             if (body != null)
             {
-                body.Bounds = new Rectangle(navW, 0, Math.Max(10, w - navW), h);
+                body.Bounds = new Rectangle(navW, top, Math.Max(10, w - navW), inner);
                 LayoutBody();
             }
 
