@@ -2462,13 +2462,12 @@ namespace Egress
              * (8.8.8.8) отдают заглушки 8.47.69.0/8.6.112.0,
              * а Quad9 (9.9.9.9) — настоящие адреса.
              * Поэтому перед установкой каждый сервер проверяется.
+             *
+             * ВАЖНО: список берём из DnsChoiceNames, а не пишем здесь
+             * заново. Иначе селектор и массив адресов расходятся —
+             * ровно так выводились четыре старых пункта вместо восьми.
              */
-            var dnsPick = MakeCombo(new string[] {
-                "Quad9 — 9.9.9.9 (рекомендую)",
-                "Cloudflare — 1.1.1.1",
-                "Google — 8.8.8.8",
-                "Quad9 второй — 149.112.112.112"
-            });
+            var dnsPick = MakeCombo(DnsChoiceNames);
             dnsPick.Location = new Point(0, y);
             dnsPick.Width = 300;
             flow.Controls.Add(dnsPick);
