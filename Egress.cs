@@ -52,7 +52,7 @@ namespace Egress
         Label lblYoutube;
         Label lblDiscord;
         Label lblVoice;
-        Label lblTorrent;
+        Label lblRefresh;
 
         // движок
         Process engine;
@@ -120,8 +120,6 @@ namespace Egress
 
             Load += (s, e) =>
             {
-                StartStatusTimer();
-                ResetServiceLabels();
                 LayoutContent();
                 LayoutStats();
             };
@@ -434,20 +432,47 @@ namespace Egress
 
             /*
              * Вместо сухих счётчиков — состояние того, ради чего
-             * программа и нужна: YouTube, Discord, голос, скорость.
+             * программа и нужна: YouTube, Discord, голос.
              *
-             * Значения обновляются по таймеру небольшим числом запросов,
-             * чтобы не грузить сеть и не мешать обходу.
+             * Проверка НЕ идёт сама по себе: сеть не дёргаем,
+             * пока пользователь не нажмёт «Обновить».
              */
             lblYoutube = MakeStatLabel("—", "YouTube");
             lblDiscord = MakeStatLabel("—", "Discord");
             lblVoice = MakeStatLabel("—", "голос");
-            lblTorrent = MakeStatLabel("—", "торренты");
 
             statsPanel.Controls.Add(lblYoutube);
             statsPanel.Controls.Add(lblDiscord);
             statsPanel.Controls.Add(lblVoice);
-            statsPanel.Controls.Add(lblTorrent);
+
+            // маленькая надпись «Обновить» в правом верхнем углу панели
+            lblRefresh = new Label();
+            lblRefresh.Text = "Обновить";
+            lblRefresh.ForeColor = C.Dim;
+            lblRefresh.Font = new Font("Segoe UI", 7.5f);
+            lblRefresh.AutoSize = false;
+            lblRefresh.Size = new Size(64, 16);
+            lblRefresh.TextAlign = ContentAlignment.MiddleRight;
+            lblRefresh.BackColor = Color.Transparent;
+            lblRefresh.Cursor = Cursors.Hand;
+            lblRefresh.MouseEnter += (s, e) => lblRefresh.ForeColor = C.Fg;
+            lblRefresh.MouseLeave += (s, e) => lblRefresh.ForeColor = C.Dim;
+            lblRefresh.Click += (s, e) =>
+            {
+                if (statusBusy) return;
+                if (!running)
+                {
+                    lblRefresh.Text = "выключено";
+                    lblRefresh.ForeColor = C.Yellow;
+                    return;
+                }
+                lblRefresh.Text = "тест...";
+                lblRefresh.ForeColor = C.Yellow;
+                statusBusy = true;
+                RefreshServiceStatus();
+            };
+            statsPanel.Controls.Add(lblRefresh);
+            lblRefresh.BringToFront();
 
             statsPanel.Resize += (s, e) => LayoutStats();
 
@@ -505,18 +530,24 @@ namespace Egress
         {
             if (statsPanel == null || lblYoutube == null) return;
 
-            int w = statsPanel.Width / 4;
+            /*
+             * Три сервиса + место под надпись «Обновить».
+             * Надпись висит в правом верхнем углу, поэтому у столбцов
+             * верх панели немного свободнее.
+             */
+            int w = (statsPanel.Width - 70) / 3;
             int h = statsPanel.Height;
 
             lblYoutube.Size = new Size(w, h);
             lblDiscord.Size = new Size(w, h);
             lblVoice.Size = new Size(w, h);
-            lblTorrent.Size = new Size(w, h);
 
             lblYoutube.Location = new Point(0, 0);
             lblDiscord.Location = new Point(w, 0);
             lblVoice.Location = new Point(w * 2, 0);
-            lblTorrent.Location = new Point(w * 3, 0);
+
+            if (lblRefresh != null)
+                lblRefresh.Location = new Point(statsPanel.Width - 72, 5);
         }
 
         // ──────────────────────────────────────────────────
@@ -931,31 +962,15 @@ namespace Egress
         //  Статус сервисов (нижняя панель)
         // ──────────────────────────────────────────────────
         /*
-         * Раз в 15 секунд проверяем три вещи небольшим числом запросов:
+         * Проверка НЕ автоматическая: сеть дёргается только когда
+         * пользователь нажал «Обновить» на панели.
          *   YouTube  — www.youtube.com
          *   Discord  — gateway.discord.gg (то, что нужно для входа)
-         *   голос    — порт UDP 19294 у Discord-медиа
-         *   скорость — время TLS-рукопожатия до YouTube
+         *   голос    — UDP-проба к Discord-медиа, замер ответа
          *
-         * Не грузим сеть: три запроса за 15 секунд. Пока обход
-         * выключен, значения «—».
+         * Пока обход выключен или тест не запускали — прочерки.
          */
-        System.Windows.Forms.Timer statusTimer;
         volatile bool statusBusy = false;
-
-        void StartStatusTimer()
-        {
-            statusTimer = new System.Windows.Forms.Timer();
-            statusTimer.Interval = 15000;
-            statusTimer.Tick += (s, e) =>
-            {
-                if (!running) { ResetServiceLabels(); return; }
-                if (statusBusy) return;
-                statusBusy = true;
-                RefreshServiceStatus();
-            };
-            statusTimer.Start();
-        }
 
         void ResetServiceLabels()
         {
@@ -968,7 +983,6 @@ namespace Egress
             set(lblYoutube);
             set(lblDiscord);
             set(lblVoice);
-            set(lblTorrent);
         }
 
         static string Caption(Label l)
@@ -1005,10 +1019,11 @@ namespace Egress
                             lblVoice.ForeColor = ok ? SpeedColor(msTorrent) : C.Red;
                         }
 
-                        // четвёртая ячейка: скорость до торрент-трекера
-                        int msTr;
-                        string tr = CheckServiceTls("rutracker.org", out msTr);
-                        SetServiceMs(lblTorrent, tr, msTr);
+                        if (lblRefresh != null && !lblRefresh.IsDisposed)
+                        {
+                            lblRefresh.Text = "Обновить";
+                            lblRefresh.ForeColor = C.Dim;
+                        }
                     }));
                 }
                 catch { }
