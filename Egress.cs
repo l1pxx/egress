@@ -2379,16 +2379,33 @@ namespace Egress
         {
             SetStyle(ControlStyles.UserPaint |
                      ControlStyles.AllPaintingInWmPaint |
-                     ControlStyles.OptimizedDoubleBuffer, true);
+                     ControlStyles.OptimizedDoubleBuffer |
+                     ControlStyles.ResizeRedraw, true);
             ForeColor = C.Fg;
+            BackColor = Color.Transparent;
             Font = new Font("Segoe UI", 9f);
             AutoSize = false;
             Height = 22;
+            Width = 240;
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+
+            /*
+             * Стираем свою область фоном родителя.
+             *
+             * Без этого при перерисовке (наведение, смена состояния)
+             * старый текст оставался под новым — на скриншоте
+             * «задача создана» и подсказка накладывались друг на
+             * друга. BackColor=Transparent в WinForms не очищает
+             * область сам, нужно залить вручную.
+             */
+            Color parentBg = Parent != null ? Parent.BackColor : C.Bg;
+            using (var b = new SolidBrush(parentBg))
+                g.FillRectangle(b, ClientRectangle);
+
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
 
@@ -2396,9 +2413,11 @@ namespace Egress
             int by = (Height - box) / 2;
             var rc = new Rectangle(1, by, box, box);
 
-            // рамка квадрата
+            // фон квадрата
             using (var b = new SolidBrush(Checked ? C.Red : C.Bg3))
                 g.FillRectangle(b, rc);
+
+            // рамка
             using (var p = new Pen(Checked ? C.Red : C.Line, 1f))
                 g.DrawRectangle(p, rc);
 
@@ -2422,6 +2441,12 @@ namespace Egress
             using (var b = new SolidBrush(Enabled ? ForeColor : C.Dim))
                 g.DrawString(Text, Font, b,
                     new PointF(rc.Right + 7, (Height - Font.Height) / 2f + 1));
+        }
+
+        protected override void OnCheckedChanged(EventArgs e)
+        {
+            base.OnCheckedChanged(e);
+            Invalidate();
         }
     }
 
@@ -3053,9 +3078,7 @@ namespace Egress
             AddTitle("АВТОЗАПУСК", ref y);
             var chk = new DarkCheck();
             chk.Text = "запускать при входе в Windows";
-            chk.Width = 240;
-
-
+            chk.Width = 236;
             chk.Location = new Point(0, y);
             chk.Checked = TaskExists();
             flow.Controls.Add(chk);
@@ -3064,7 +3087,7 @@ namespace Egress
             autoInfo.Text = chk.Checked ? "задача создана" : "задача не создана";
             autoInfo.ForeColor = C.Dim;
             autoInfo.AutoSize = true;
-            autoInfo.Location = new Point(240, y + 2);
+            autoInfo.Location = new Point(248, y + 3);
             flow.Controls.Add(autoInfo);
 
             chk.CheckedChanged += (s, e) =>
