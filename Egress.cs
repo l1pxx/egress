@@ -898,17 +898,19 @@ namespace Egress
         }
 
         /// <summary>
-        /// Проверка сервиса для нижней панели.
+        /// Честная проверка сервиса: вердикт по TLS, а не по TCP.
         ///
-        /// ГЛАВНОЕ ПРАВИЛО: если TCP-соединение установилось,
-        /// сервис считается доступным. TLS может не пройти по десятку
-        /// причин (нет корней, заблокирован криптопровайдер,
-        /// Win32Exception «отсутствуют учётные данные») — но сайт
-        /// при этом открывается. Раньше любая ошибка TLS давала «нет»,
-        /// и панель врала, показывая ✗ на рабочем YouTube.
+        /// Почему так. DPI рвёт соединение ПОСЛЕ ClientHello, когда
+        /// видит SNI в чёрном списке. TCP при этом устанавливается
+        /// нормально. Поэтому проверка «TCP прошёл» ничего не говорит
+        /// о блокировке — именно на этом панель раньше врала.
         ///
-        /// Время берём по TCP-соединению: TLS-рукопожатие при ошибке
-        /// не показательно.
+        /// Возможные исходы:
+        ///   "OK"       — TLS-рукопожатие прошло, сервис работает
+        ///   "blocked"  — TCP есть, но TLS оборван (DPI или отказ сервера)
+        ///   "noTCP"    — TCP не установился (блок по IP)
+        ///   "unknown"  — TLS невозможен ЛОКАЛЬНО (нет SSL, нет корней):
+        ///                это не блокировка, судить нельзя
         /// </summary>
         static string CheckServiceTls(string host, out int ms)
         {
@@ -920,23 +922,15 @@ namespace Egress
                 tcp = new System.Net.Sockets.TcpClient();
                 var task = tcp.ConnectAsync(host, 443);
 
-                // таймаут на соединение
                 if (!task.Wait(3000))
                 {
                     try { tcp.Close(); } catch { }
-                    return "таймаут";
+                    return "noTCP";
                 }
-                if (!tcp.Connected) return "нет";
+                if (!tcp.Connected) return "noTCP";
 
-                // TCP есть — фиксируем время сразу, это и есть отклик
-                sw.Stop();
-                ms = (int)sw.ElapsedMilliseconds;
+                int tcpMs = (int)sw.ElapsedMilliseconds;
 
-                /*
-                 * Дальше пробуем TLS только чтобы уточнить время,
-                 * но НЕ влияем на вердикт: не прошло — сервис всё равно
-                 * доступен.
-                 */
                 try
                 {
                     using (var ssl = new System.Net.Security.SslStream(
@@ -944,24 +938,46 @@ namespace Egress
                     {
                         var auth = ssl.AuthenticateAsClientAsync(host, null,
                             System.Security.Authentication.SslProtocols.Tls12, false);
-                        if (auth.Wait(3000))
-                        {
-                            // TLS прошёл — время полного рукопожатия точнее
-                            ms = (int)sw.ElapsedMilliseconds;
-                        }
+
+                        if (!auth.Wait(4000))
+                            return "blocked";   // рукопожатие зависло
+
+                        sw.Stop();
+                        ms = (int)sw.ElapsedMilliseconds;
+                        return "OK";
                     }
                 }
-                catch { /* любая беда с TLS не отменяет доступности */ }
-
-                return "OK";
+                catch (System.Security.Authentication.AuthenticationException)
+                {
+                    /*
+                     * Сертификат/протокол не сошлись, но TLS-сессия
+                     * установилась — сервер ответил, значит не блокировка.
+                     */
+                    ms = (int)Math.Max(sw.ElapsedMilliseconds, tcpMs);
+                    return "OK";
+                }
+                catch (System.ComponentModel.Win32Exception)
+                {
+                    // локально нет криптопровайдера — судить не можем
+                    return "unknown";
+                }
+                catch (System.IO.IOException)
+                {
+                    // соединение оборвано посреди рукопожатия — DPI
+                    return "blocked";
+                }
+                catch
+                {
+                    return "unknown";
+                }
             }
             catch (System.Net.Sockets.SocketException)
             {
-                return "нет";
+                return "noTCP";
             }
             catch
             {
-                return "нет";
+                return "noTCP";
             }
             finally
             {
@@ -1040,10 +1056,7 @@ namespace Egress
 
                         if (lblVoice != null && !lblVoice.IsDisposed)
                         {
-                            bool ok = voice == "OK";
-                            lblVoice.Text = (ok ? "✓ " + msTorrent + " мс" : "✗ —") +
-                                            "\n" + Caption(lblVoice);
-                            lblVoice.ForeColor = ok ? SpeedColor(msTorrent) : C.Red;
+                            SetServiceMs(lblVoice, voice, msTorrent);
                         }
 
                         if (lblRefresh != null && !lblRefresh.IsDisposed)
@@ -1067,13 +1080,36 @@ namespace Egress
             return ms < 500 ? C.Green : ms < 1500 ? C.Yellow : C.Red;
         }
 
-        /// <summary>Ставит «✓ 230 мс» и цвет по задержке.</summary>
+        /// <summary>Ставит значок и время по результату честной проверки.</summary>
         static void SetServiceMs(Label l, string state, int ms)
         {
             if (l == null || l.IsDisposed) return;
-            bool ok = state == "OK";
-            l.Text = (ok ? "✓ " + ms + " мс" : "✗ —") + "\n" + Caption(l);
-            l.ForeColor = ok ? SpeedColor(ms) : C.Red;
+
+            /*
+             * OK      — TLS прошёл: ✓ и время, цвет по задержке
+             * blocked — TCP есть, TLS оборван: ✗ «блок»
+             * noTCP   — соединения нет: ✗ «—»
+             * unknown — локально нет SSL: ? «?»
+             */
+            switch (state)
+            {
+                case "OK":
+                    l.Text = "✓ " + ms + " мс\n" + Caption(l);
+                    l.ForeColor = SpeedColor(ms);
+                    break;
+                case "blocked":
+                    l.Text = "✗ блок\n" + Caption(l);
+                    l.ForeColor = C.Red;
+                    break;
+                case "unknown":
+                    l.Text = "? —\n" + Caption(l);
+                    l.ForeColor = C.Yellow;
+                    break;
+                default:
+                    l.Text = "✗ —\n" + Caption(l);
+                    l.ForeColor = C.Red;
+                    break;
+            }
         }
 
         static void SetService(Label l, string val, bool ok)
@@ -1107,10 +1143,14 @@ namespace Egress
         {
             ms = -1;
 
-            // 1) базовое: медиа-домен Discord вообще резолвится и отвечает
+            /*
+             * Честный вердикт: голос считается доступным, только если
+             * TLS до медиа-домена прошёл. Если DPI режет — вернём
+             * статус как есть («blocked» / «noTCP»).
+             */
             int msTcp;
             string tcp = CheckServiceTls("discord.media", out msTcp);
-            if (tcp != "OK") return "нет";
+            if (tcp != "OK") return tcp;
             ms = msTcp;
 
             // 2) дополнительно: UDP-проба STUN на тот же адрес
