@@ -6723,48 +6723,63 @@ namespace Egress
             field("TTL фейка", boxTtl, colW + 40, y, 100);
             y += rowH;
 
+            /*
+             * Три поля в строку. Раньше «Паттерн» начинался на
+             * colW*2 = 304 и уходил до 476 — за правый край окна,
+             * из-за чего текст обрезался («patterns/tls_google.bi»).
+             * Теперь раскладка симметричная и помещается.
+             */
             field("Позиция разреза", boxAt, 0, y, 132);
-            field("Перекрытие (seqovl)", boxOvl, colW, y, 132);
-            field("Паттерн", boxPattern, colW * 2, y, 172);
+            field("Перекрытие", boxOvl, colW, y, 140);
+            field("Паттерн", boxPattern, colW + 148, y, 200);
             y += rowH + 6;
 
-            // галочки приёмов
-            Func<string, CheckBox> mkChk = (text) =>
+            /*
+             * Галочки приёмов.
+             *
+             * Ширина подбирается под текст: раньше у всех стояло
+             * 260 px, а флажки стоят через 180 px — рамки наезжали
+             * друг на друга и получалась мазня. Теперь ширина
+             * считается по длине подписи, а колонки разнесены.
+             */
+            Func<string, int, int, CheckBox> mkChk = (text, x, yy) =>
             {
-                  var c = new DarkCheck();
+                var c = new DarkCheck();
                 c.Text = text;
-                  c.Width = 260;
-
-
+                c.AutoSize = false;
+                int w = 28 + TextRenderer.MeasureText(text, c.Font).Width;
+                c.Width = w;
+                c.Location = new Point(x, yy);
                 flow.Controls.Add(c);
                 return c;
             };
 
-            var chkEnabled = mkChk("стратегия включена");
-            chkEnabled.Location = new Point(0, y);
-            var chkFake = mkChk("фейк");
-            chkFake.Location = new Point(180, y);
-            var chkFool = mkChk("портить timestamp");
-            chkFool.Location = new Point(260, y);
+            var chkEnabled = mkChk("стратегия включена", 0, y);
+            var chkFake = mkChk("фейк", 200, y);
+            var chkFool = mkChk("портить timestamp", 290, y);
             y += 30;
 
-            var chkSplit = mkChk("разрез");
-            chkSplit.Location = new Point(0, y);
-            var chkIpid = mkChk("обнулять IP ID");
-            chkIpid.Location = new Point(180, y);
-            var chkDrop = mkChk("не пропускать оригинал");
-            chkDrop.Location = new Point(310, y);
+            var chkSplit = mkChk("разрез", 0, y);
+            var chkIpid = mkChk("обнулять IP ID", 200, y);
+            var chkDrop = mkChk("не пропускать оригинал", 290, y);
             y += 32;
 
+            /*
+             * Подсказка переносится по словам в пределах раздела —
+             * раньше стояло AutoSize=true, и длинная строка обрезалась
+             * правым краем окна на полуслове.
+             */
             var hint = new Label();
-            hint.Text = "Позиция: midsld — середина домена, sni — начало, число — байты. "
-                      + "Изменения применяются ко всем вариантам автоподбора.";
+            hint.Text = "Позиция: midsld — середина домена, sni — начало, "
+                      + "число — байты. Изменения применяются ко всем "
+                      + "вариантам автоподбора.";
             hint.ForeColor = C.Dim;
-            hint.AutoSize = true;
+            hint.AutoSize = false;
             hint.Font = new Font("Segoe UI", 8f);
             hint.Location = new Point(0, y);
+            hint.Size = new Size(LayoutWidth, 34);
             flow.Controls.Add(hint);
-            y += 26;
+            y += 38;
 
             var btnSave = MakeButton("Сохранить", true);
             btnSave.Location = new Point(0, y);
