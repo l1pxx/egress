@@ -4245,14 +4245,25 @@ namespace Egress
             /*
              * Проверка дубля — ДО UAC: иначе повторный запуск
              * сначала спрашивал бы права и только потом будил окно.
-             *
-             * Повторный запуск ничего не открывает сам: он поднимает
-             * уже работающее окно (или будит его из трея) и выходит.
              */
             if (AlreadyRunning(silent, autoStart)) return;
 
+            /*
+             * Страховка: при завершении процесса (в том числе аварийном)
+             * отпускаем замок, иначе программа перестанет открываться.
+             */
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => ReleaseSingle();
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => ReleaseSingle();
+
             if (!IsAdmin())
             {
+                /*
+                 * КРИТИЧНО: перед перезапуском через UAC мьютекс надо
+                 * освободить. Иначе старый процесс умирает с захваченным
+                 * мьютексом, а новый видит «уже запущен» и молча выходит.
+                 * Именно из-за этого программа «не открывается».
+                 */
+                ReleaseSingle();
                 if (TryElevate(args)) return;      // уже перезапустились
 
                 /*
@@ -4274,22 +4285,45 @@ namespace Egress
             }
 
             Application.Run(new MainForm(silent || autoStart, autoStart));
+
+            /*
+             * Нормальный выход по «Выход» в трее: отпускаем замок,
+             * чтобы следующий запуск точно открылся.
+             */
+            ReleaseSingle();
         }
 
         // ── защита от повторного запуска ──
         static Mutex single;
 
-
+        /*
+         * Отпускаем мьютекс перед выходом или перед перезапуском.
+         *
+         * Причина существования: Mutex, захваченный из .NET, держится,
+         * пока процесс жив. Если процесс завершился, не отдав его,
+         * следующий запуск считает «программа уже работает» и выходит.
+         * При перезапуске через UAC это гарантированный отказ.
+         */
+        internal static void ReleaseSingle()
+        {
+            try
+            {
+                if (single == null) return;
+                single.ReleaseMutex();
+                single.Dispose();
+                single = null;
+            }
+            catch { }
+        }
 
         /*
          * Не даёт открыть второе окно: два экземпляра дерутся за один
          * драйвер WinDivert, и второй движок глушит лог первого.
          *
-         * Работает по именованному мьютексу, а не по перечню процессов:
-         * так ловится и экземпляр, запущенный от другого пользователя.
-         *
-         * При автозапуске (--silent/--start) второе окно не показываем
-         * и не ругаемся — просто тихо выходим: программа уже работает.
+         * Если мьютекс занят, но процесса EGRESS в системе НЕТ —
+         * значит он остался от зависшего/убитого экземпляра.
+         * Такой замок снимаем и запускаемся, иначе программа
+         * переставала открываться навсегда.
          */
         static bool AlreadyRunning(bool silent, bool autoStart)
         {
@@ -4297,9 +4331,52 @@ namespace Egress
             single = new Mutex(true, @"Global\EGRESS-single-instance", out created);
             if (created) return false;
 
-            // программа уже работает: поднимаем её окно вместо сообщения
+            /*
+             * Мьютекс занят. Проверяем, есть ли вообще живой процесс:
+             * если нет — замок «протух», снимаем его.
+             */
+            if (!AnotherInstanceAlive())
+            {
+                ReleaseSingle();
+
+                // ждём, пока система окончательно освободит объект
+                for (int i = 0; i < 20; i++)
+                {
+                    Thread.Sleep(100);
+                    single = new Mutex(true, @"Global\EGRESS-single-instance", out created);
+                    if (created) return false;
+                    ReleaseSingle();
+                }
+
+                /*
+                 * Не помогло: объект держит кто-то невидимый для нас
+                 * (процесс другой сессии). Продолжаем работу без защиты —
+                 * лучше открыться, чем навсегда остаться закрытым.
+                 */
+                return false;
+            }
+
             MainForm.PassToRunning(silent || autoStart);
             return true;
+        }
+
+        /// <summary>Есть ли в системе другой живой процесс EGRESS.</summary>
+        static bool AnotherInstanceAlive()
+        {
+            try
+            {
+                int myPid = Process.GetCurrentProcess().Id;
+                foreach (var p in Process.GetProcessesByName("EGRESS"))
+                {
+                    try
+                    {
+                        if (p.Id != myPid && !p.HasExited) return true;
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return false;
         }
 
         static bool HasArg(string[] args, string name)
