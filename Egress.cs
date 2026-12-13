@@ -4216,6 +4216,23 @@ namespace Egress
          * стратегия. Числовые параметры движка (TTL по умолчанию,
          * повторы, порты) живут в engine.json и здесь не дублируются.
          */
+        // ─────────────────────────────────────────
+        //  Стратегии
+        // ─────────────────────────────────────────
+        /*
+         * Редактор config\strategies\*.json.
+         *
+         * Показывает и правит ВСЕ приёмы стратегии:
+         *   - общие: включена, приоритет, список доменов
+         *   - фейк:  включён, SNI, TTL, порча TCP timestamp
+         *   - разрез: включён, позиция, перекрытие, паттерн
+         *   - прочее: обнулять IP ID, не пропускать оригинал
+         *
+         * ВАЖНО: значения меняются ВО ВСЕХ вариантах автоподбора,
+         * а не только в первом. Раньше регулярка ReplaceFirst
+         * меняла единственное вхождение, и у 10-youtube-4k
+         * из 5 вариантов правился только первый.
+         */
         void BuildStrategies()
         {
             int y = 0;
@@ -4239,10 +4256,10 @@ namespace Egress
             grid.Columns[3].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
 
             grid.Location = new Point(0, y);
-            grid.Size = new Size(LayoutWidth, 300);
+            grid.Size = new Size(LayoutWidth, 260);
             grid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             flow.Controls.Add(grid);
-            y += 310;
+            y += 270;
 
             // ── поля редактирования ──
             AddTitle("НАСТРОЙКИ СТРАТЕГИИ", ref y);
@@ -4255,19 +4272,28 @@ namespace Egress
             lblName.AutoSize = true;
             lblName.Location = new Point(0, y);
             flow.Controls.Add(lblName);
-            y += 30;
 
-            int colW2 = 150;
+            var lblVariants = new Label();
+            lblVariants.Text = "";
+            lblVariants.ForeColor = C.Dim;
+            lblVariants.AutoSize = true;
+            lblVariants.Font = new Font("Segoe UI", 8f);
+            lblVariants.Location = new Point(260, y + 4);
+            flow.Controls.Add(lblVariants);
+            y += 32;
+
+            int colW = 152;
             int rowH = 56;
 
             var boxPrio = new NiceBox(false);
+            var boxItems = new NiceBox(false);
             var boxSni = new NiceBox(false);
             var boxTtl = new NiceBox(false);
             var boxAt = new NiceBox(false);
             var boxOvl = new NiceBox(false);
-            var boxItems = new NiceBox(false);
+            var boxPattern = new NiceBox(false);
 
-            Action<string, NiceBox, int, int> put = (label, box, x, yy) =>
+            Action<string, NiceBox, int, int, int> field = (label, box, x, yy, w) =>
             {
                 var l = new Label();
                 l.Text = label;
@@ -4276,27 +4302,55 @@ namespace Egress
                 l.AutoSize = true;
                 l.Location = new Point(x, yy);
                 flow.Controls.Add(l);
-                box.Size = new Size(132, 34);
+                box.Size = new Size(w, 34);
                 box.Location = new Point(x, yy + 18);
                 flow.Controls.Add(box);
             };
 
-            put("Приоритет", boxPrio, 0, y);
-            put("TTL фейка", boxTtl, colW2, y);
-            put("Позиция разреза", boxAt, colW2 * 2, y);
+            field("Приоритет", boxPrio, 0, y, 132);
+            field("Список доменов", boxItems, colW, y, 220);
             y += rowH;
 
-            put("Фейковый SNI", boxSni, 0, y);
-            put("Перекрытие (seqovl)", boxOvl, colW2, y);
+            field("Фейковый SNI", boxSni, 0, y, 172);
+            field("TTL фейка", boxTtl, colW + 40, y, 100);
             y += rowH;
 
-            put("Список доменов", boxItems, 0, y);
-            boxItems.Size = new Size(282, 34);
-            y += rowH + 8;
+            field("Позиция разреза", boxAt, 0, y, 132);
+            field("Перекрытие (seqovl)", boxOvl, colW, y, 132);
+            field("Паттерн", boxPattern, colW * 2, y, 172);
+            y += rowH + 6;
 
-            // подсказка
+            // галочки приёмов
+            Func<string, CheckBox> mkChk = (text) =>
+            {
+                var c = new CheckBox();
+                c.Text = text;
+                c.ForeColor = C.Fg;
+                c.AutoSize = true;
+                c.FlatStyle = FlatStyle.Flat;
+                flow.Controls.Add(c);
+                return c;
+            };
+
+            var chkEnabled = mkChk("стратегия включена");
+            chkEnabled.Location = new Point(0, y);
+            var chkFake = mkChk("фейк");
+            chkFake.Location = new Point(180, y);
+            var chkFool = mkChk("портить timestamp");
+            chkFool.Location = new Point(260, y);
+            y += 30;
+
+            var chkSplit = mkChk("разрез");
+            chkSplit.Location = new Point(0, y);
+            var chkIpid = mkChk("обнулять IP ID");
+            chkIpid.Location = new Point(180, y);
+            var chkDrop = mkChk("не пропускать оригинал");
+            chkDrop.Location = new Point(310, y);
+            y += 32;
+
             var hint = new Label();
-            hint.Text = "Позиция разреза: midsld — середина домена, sni — начало, число — байты.";
+            hint.Text = "Позиция: midsld — середина домена, sni — начало, число — байты. "
+                      + "Изменения применяются ко всем вариантам автоподбора.";
             hint.ForeColor = C.Dim;
             hint.AutoSize = true;
             hint.Font = new Font("Segoe UI", 8f);
@@ -4317,35 +4371,64 @@ namespace Egress
             flow.Controls.Add(btnSave);
             flow.Controls.Add(btnOpen);
 
-            // выбранный файл
             string currentFile = null;
             string currentText = null;
 
+            // ── заполнение полей из выбранного файла ──
             Action loadFields = () =>
             {
                 if (currentText == null) return;
-                boxPrio.Text = Match(currentText, "\"priority\"\\s*:\\s*(\\d+)", "");
+
+                boxPrio.Text = Match(currentText, "\"priority\"\\s*:\\s*(\\d+)", "10");
+                boxItems.Text = Match(currentText, "\"items\"\\s*:\\s*\"([^\"]+)\"", "");
+
+                // приёмы
+                bool hasFake = currentText.Contains("\"action\": \"fake\"")
+                            || currentText.Contains("\"action\":\"fake\"");
+                bool hasSplit = currentText.Contains("\"action\": \"split\"")
+                             || currentText.Contains("\"action\":\"split\"");
+                bool hasDrop = currentText.Contains("\"action\": \"drop\"")
+                            || currentText.Contains("\"action\":\"drop\"");
+                bool hasIpid = currentText.Contains("\"action\": \"ipid\"")
+                            || currentText.Contains("\"action\":\"ipid\"");
+
+                chkFake.Checked = hasFake;
+                chkSplit.Checked = hasSplit;
+                chkDrop.Checked = hasDrop;
+                chkIpid.Checked = hasIpid;
+                chkEnabled.Checked = !(currentText.Contains("\"enabled\": false")
+                                    || currentText.Contains("\"enabled\":false"));
+
+                boxSni.Text = Match(currentText, "\"sni\"\\s*:\\s*\"([^\"]+)\"", "");
                 boxTtl.Text = Match(currentText, "\"ttl\"\\s*:\\s*(\\d+)", "");
                 boxAt.Text = Match(currentText, "\"at\"\\s*:\\s*\"([^\"]+)\"", "");
                 boxOvl.Text = Match(currentText, "\"seqovl\"\\s*:\\s*(\\d+)", "");
-                boxSni.Text = Match(currentText, "\"sni\"\\s*:\\s*\"([^\"]+)\"", "");
-                boxItems.Text = Match(currentText, "\"items\"\\s*:\\s*\"([^\"]+)\"", "");
+                boxPattern.Text = Match(currentText, "\"pattern\"\\s*:\\s*\"([^\"]+)\"", "");
+                chkFool.Checked = currentText.Contains("\"fooling\": \"ts\"")
+                               || currentText.Contains("\"fooling\":\"ts\"");
+
+                int nvar = System.Text.RegularExpressions.Regex.Matches(
+                    currentText, "\"steps\"\\s*:").Count - 1;
+                lblVariants.Text = nvar > 0 ? ("вариантов автоподбора: " + nvar) : "";
             };
 
+            // ── список стратегий ──
             Action reload = () =>
             {
                 grid.Rows.Clear();
                 string dir = Path.Combine(appDir, "config", "strategies");
                 if (!Directory.Exists(dir)) return;
-                foreach (var f in Directory.GetFiles(dir, "*.json"))
+                foreach (var f2 in Directory.GetFiles(dir, "*.json"))
                 {
                     try
                     {
-                        string c = File.ReadAllText(f, Encoding.UTF8);
-                        string nm = Match(c, "\"name\"\\s*:\\s*\"([^\"]+)\"", Path.GetFileNameWithoutExtension(f));
-                        string pr = Match(c, "\"priority\"\\s*:\\s*(\\d+)", "");
-                        string it = Match(c, "\"items\"\\s*:\\s*\"([^\"]+)\"", "все домены");
-                        string en = c.Contains("\"enabled\": false") || c.Contains("\"enabled\":false") ? "нет" : "да";
+                        string c2 = File.ReadAllText(f2, Encoding.UTF8);
+                        string nm = Match(c2, "\"name\"\\s*:\\s*\"([^\"]+)\"",
+                                          Path.GetFileNameWithoutExtension(f2));
+                        string pr = Match(c2, "\"priority\"\\s*:\\s*(\\d+)", "");
+                        string it = Match(c2, "\"items\"\\s*:\\s*\"([^\"]+)\"", "все домены");
+                        string en = (c2.Contains("\"enabled\": false") ||
+                                     c2.Contains("\"enabled\":false")) ? "нет" : "да";
                         grid.Rows.Add(nm, pr, it, en);
                     }
                     catch { }
@@ -4363,14 +4446,13 @@ namespace Egress
 
                 string dir = Path.Combine(appDir, "config", "strategies");
                 currentFile = null;
-                foreach (var f in Directory.GetFiles(dir, "*.json"))
+                foreach (var f2 in Directory.GetFiles(dir, "*.json"))
                 {
-                    string c = File.ReadAllText(f, Encoding.UTF8);
-                    string n2 = Match(c, "\"name\"\\s*:\\s*\"([^\"]+)\"", "");
-                    if (n2 == nm)
+                    string c2 = File.ReadAllText(f2, Encoding.UTF8);
+                    if (Match(c2, "\"name\"\\s*:\\s*\"([^\"]+)\"", "") == nm)
                     {
-                        currentFile = f;
-                        currentText = c;
+                        currentFile = f2;
+                        currentText = c2;
                         break;
                     }
                 }
@@ -4394,20 +4476,60 @@ namespace Egress
                 {
                     string t = currentText;
 
-                    // приоритет и TTL — числа
-                    t = ReplaceFirst(t, "\"priority\"\\s*:\\s*\\d+", "\"priority\": " + NumOr(boxPrio.Text, "10"));
-                    if (boxTtl.Text.Trim().Length > 0)
-                        t = ReplaceFirst(t, "\"ttl\"\\s*:\\s*\\d+", "\"ttl\": " + NumOr(boxTtl.Text, "8"));
-                    if (boxOvl.Text.Trim().Length > 0)
-                        t = ReplaceFirst(t, "\"seqovl\"\\s*:\\s*\\d+", "\"seqovl\": " + NumOr(boxOvl.Text, "568"));
-
-                    // строки
-                    if (boxAt.Text.Trim().Length > 0)
-                        t = ReplaceFirst(t, "\"at\"\\s*:\\s*\"[^\"]*\"", "\"at\": \"" + boxAt.Text.Trim() + "\"");
-                    if (boxSni.Text.Trim().Length > 0)
-                        t = ReplaceFirst(t, "\"sni\"\\s*:\\s*\"[^\"]*\"", "\"sni\": \"" + boxSni.Text.Trim() + "\"");
+                    // ── общие поля ──
+                    t = ReplaceAll(t, "\"priority\"\\s*:\\s*\\d+",
+                                   "\"priority\": " + NumOr(boxPrio.Text, "10"));
+                    t = ReplaceAll(t, "\"enabled\"\\s*:\\s*(true|false)",
+                                   "\"enabled\": " + (chkEnabled.Checked ? "true" : "false"));
                     if (boxItems.Text.Trim().Length > 0)
-                        t = ReplaceFirst(t, "\"items\"\\s*:\\s*\"[^\"]*\"", "\"items\": \"" + boxItems.Text.Trim() + "\"");
+                        t = ReplaceAll(t, "\"items\"\\s*:\\s*\"[^\"]*\"",
+                                       "\"items\": \"" + boxItems.Text.Trim() + "\"");
+
+                    // ── фейк: меняем ВО ВСЕХ вариантах ──
+                    if (chkFake.Checked)
+                    {
+                        if (boxSni.Text.Trim().Length > 0)
+                            t = ReplaceAll(t, "\"sni\"\\s*:\\s*\"[^\"]*\"",
+                                           "\"sni\": \"" + boxSni.Text.Trim() + "\"");
+                        if (boxTtl.Text.Trim().Length > 0)
+                            t = ReplaceAll(t, "\"ttl\"\\s*:\\s*\\d+",
+                                           "\"ttl\": " + NumOr(boxTtl.Text, "8"));
+
+                        bool hasFool = t.Contains("\"fooling\": \"ts\"") || t.Contains("\"fooling\":\"ts\"");
+                        if (chkFool.Checked && !hasFool)
+                            t = ReplaceAll(t, "(\"action\"\\s*:\\s*\"fake\"\\s*,\\s*\"sni\"\\s*:\\s*\"[^\"]*\")",
+                                           "$1, \"fooling\": \"ts\"");
+                        else if (!chkFool.Checked && hasFool)
+                            t = ReplaceAll(t, ",\\s*\"fooling\"\\s*:\\s*\"ts\"", "");
+                    }
+
+                    // ── разрез: тоже во всех вариантах ──
+                    if (chkSplit.Checked)
+                    {
+                        if (boxAt.Text.Trim().Length > 0)
+                            t = ReplaceAll(t, "\"at\"\\s*:\\s*\"[^\"]*\"",
+                                           "\"at\": \"" + boxAt.Text.Trim() + "\"");
+                        if (boxOvl.Text.Trim().Length > 0)
+                            t = ReplaceAll(t, "\"seqovl\"\\s*:\\s*\\d+",
+                                           "\"seqovl\": " + NumOr(boxOvl.Text, "568"));
+                        if (boxPattern.Text.Trim().Length > 0)
+                            t = ReplaceAll(t, "\"pattern\"\\s*:\\s*\"[^\"]*\"",
+                                           "\"pattern\": \"" + boxPattern.Text.Trim() + "\"");
+                    }
+
+                    // ── включение/выключение шагов ──
+                    if (!chkFake.Checked)
+                        t = RemoveSteps(t, "fake");
+                    if (!chkSplit.Checked)
+                        t = RemoveSteps(t, "split");
+                    if (chkDrop.Checked && !t.Contains("\"action\": \"drop\""))
+                        t = AddStep(t, "{ \"action\": \"drop\" }");
+                    if (!chkDrop.Checked)
+                        t = RemoveSteps(t, "drop");
+                    if (chkIpid.Checked && !t.Contains("\"action\": \"ipid\""))
+                        t = AddStep(t, "{ \"action\": \"ipid\", \"mode\": \"zero\" }");
+                    if (!chkIpid.Checked)
+                        t = RemoveSteps(t, "ipid");
 
                     // резервная копия
                     string bak = currentFile + ".bak";
@@ -4435,20 +4557,63 @@ namespace Egress
             };
         }
 
-        /// <summary>Первое совпадение регулярного выражения или def.</summary>
+        /// <summary>Все совпадения регулярки или def (группа 1).</summary>
         static string Match(string text, string pattern, string def)
         {
             var m = System.Text.RegularExpressions.Regex.Match(text, pattern);
             return m.Success ? m.Groups[1].Value : def;
         }
 
-        /// <summary>Заменяет первое совпадение целиком (включая имя поля).</summary>
-        static string ReplaceFirst(string text, string pattern, string repl)
+        /// <summary>
+        /// Заменяет ВСЕ совпадения целиком (включая имя поля).
+        /// Ключевое отличие от прежнего ReplaceFirst: у стратегий
+        /// с вариантами поле встречается несколько раз, и править
+        /// надо каждый — иначе конфиг становится противоречивым.
+        /// </summary>
+        static string ReplaceAll(string text, string pattern, string repl)
         {
-            var re = new System.Text.RegularExpressions.Regex(pattern);
-            var m = re.Match(text);
-            if (!m.Success) return text;
-            return text.Substring(0, m.Index) + repl + text.Substring(m.Index + m.Length);
+            return System.Text.RegularExpressions.Regex.Replace(text, pattern, repl);
+        }
+
+        /// <summary>Удаляет шаг с указанным действием из всех наборов.</summary>
+        static string RemoveSteps(string text, string action)
+        {
+            // { "action": "X", ... }  или  { "action": "X" }
+            string pat = "\\{\\s*\"action\"\\s*:\\s*\"" + action +
+                         "\"[^{}]*(\\{[^{}]*\\}[^{}]*)?\\}\\s*,?";
+            string t = System.Text.RegularExpressions.Regex.Replace(text, pat, "");
+
+            // убираем висящие запятые перед закрывающей скобкой массива
+            t = System.Text.RegularExpressions.Regex.Replace(t, ",\\s*\\]", "]");
+            return t;
+        }
+
+        /// <summary>Добавляет шаг в конец массива steps каждого набора.</summary>
+        static string AddStep(string text, string step)
+        {
+            // вставляем перед последней ] внутри "steps": [ ... ]
+            var re = new System.Text.RegularExpressions.Regex("\"steps\"\\s*:\\s*\\[");
+            var ms = re.Matches(text);
+            if (ms.Count == 0) return text;
+
+            var sb = new StringBuilder(text);
+            // с конца, чтобы индексы не съезжали
+            for (int i = ms.Count - 1; i >= 0; i--)
+            {
+                int open = ms[i].Index + ms[i].Length;
+                int depth = 1;
+                int pos = open;
+                while (pos < sb.Length && depth > 0)
+                {
+                    if (sb[pos] == '[') depth++;
+                    else if (sb[pos] == ']') depth--;
+                    if (depth == 0) break;
+                    pos++;
+                }
+                if (pos >= sb.Length) continue;
+                sb.Insert(pos, ",\n    " + step + "\n  ");
+            }
+            return sb.ToString();
         }
 
         /// <summary>Число из строки, иначе def.</summary>
