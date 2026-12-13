@@ -1821,8 +1821,20 @@ namespace Egress
             Controls.Add(nav);
 
             // ── содержимое ──
+            /*
+             * body прокручивается: раздел «Основные» длиннее окна,
+             * и без прокрутки нижние блоки (стандартные настройки)
+             * оказывались за границей и были недоступны.
+             *
+             * AutoScrollMinSize задаётся в LayoutBody по фактической
+             * высоте содержимого — иначе WinForms не знает, сколько
+             * прокручивать.
+             */
             body = new Panel();
             body.BackColor = C.Bg;
+            body.AutoScroll = true;
+            body.HorizontalScroll.Enabled = false;
+            body.HorizontalScroll.Visible = false;
             Controls.Add(body);
 
             // позиции задаём вручную
@@ -1854,10 +1866,25 @@ namespace Egress
         void LayoutBody()
         {
             if (body == null || flow == null) return;
-            // контентная область body с отступами
-            flow.Bounds = new Rectangle(26, 18,
-                Math.Max(10, body.ClientSize.Width - 52),
-                Math.Max(10, body.ClientSize.Height - 36));
+
+            int w = Math.Max(10, body.ClientSize.Width - 52);
+            int h = Math.Max(10, body.ClientSize.Height - 36);
+
+            /*
+             * flow растягивается по содержимому: берём самый нижний
+             * элемент. Если содержимое выше окна — body прокрутит.
+             * Без этого высокий раздел (Основные) обрезался снизу.
+             */
+            int contentH = 0;
+            foreach (Control c in flow.Controls)
+            {
+                int bottom = c.Bottom + (c.Parent == flow ? 0 : 0);
+                if (bottom > contentH) contentH = bottom;
+            }
+            if (contentH < h) contentH = h;
+
+            flow.Bounds = new Rectangle(26, 18, w, contentH);
+            body.AutoScrollMinSize = new Size(0, contentH + 36);
         }
 
         void ShowSection(int idx)
@@ -1878,6 +1905,14 @@ namespace Egress
                 case 4: BuildPicker(); break;
                 case 5: BuildAbout(); break;
             }
+
+            /*
+             * ПОВТОРНАЯ раскладка ПОСЛЕ построения: высота содержимого
+             * известна только теперь. Без неё раздел «Основные»
+             * обрезался и кнопка «Сбросить настройки» была недоступна.
+             */
+            LayoutBody();
+            body.AutoScrollPosition = new Point(0, 0);
         }
 
         int LayoutWidth
