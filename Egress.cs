@@ -2176,6 +2176,133 @@ namespace Egress
             AddTitle("ПРОГРАММА", ref y);
             AddText("EGRESS 1.0", ref y);
             AddText("Папка: " + appDir, ref y);
+            y += 10;
+
+            // ── Стандартные настройки ──
+            AddTitle("СТАНДАРТНЫЕ НАСТРОЙКИ", ref y);
+            AddText("Вернуть engine.json к заводским значениям", ref y);
+            y += 8;
+
+            var btnReset = MakeButton("Сбросить настройки", false);
+            btnReset.Width = 200;
+            btnReset.Location = new Point(0, y);
+            flow.Controls.Add(btnReset);
+
+            var resetInfo = new Label();
+            resetInfo.Text = "";
+            resetInfo.ForeColor = C.Dim;
+            resetInfo.AutoSize = true;
+            resetInfo.Location = new Point(212, y + 10);
+            flow.Controls.Add(resetInfo);
+
+            btnReset.Click += (s, e) =>
+            {
+                /*
+                 * Откат двигателя к стандартным значениям.
+                 * Перед этим сохраняем текущий файл как engine.json.bak —
+                 * откат должен быть обратимым: если стандарт окажется
+                 * хуже подогнанного вручную, вернуть своё.
+                 */
+                var answer = MessageBox.Show(
+                    "Вернуть параметры движка к стандартным?\n\n" +
+                    "Текущие значения сохранятся в engine.json.bak,\n" +
+                    "их можно будет вернуть.\n\n" +
+                    "После сброса перезапустите обход (ВЫКЛ → ВКЛ).",
+                    "EGRESS — сброс настроек",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+
+                if (answer != DialogResult.Yes) return;
+
+                if (ResetEngine())
+                {
+                    resetInfo.ForeColor = C.Green;
+                    resetInfo.Text = "сброшено";
+
+                    // перечитываем поля, чтобы настройки совпали с файлом
+                    foreach (var kv in paramBoxes)
+                        kv.Value.Text = ReadEngineValue(kv.Key);
+                    portsBox.Text = LoadPorts();
+
+                    combo.SelectedItem = "www.google.com";
+                    if (combo.SelectedIndex < 0) combo.Text = "www.google.com";
+                }
+                else
+                {
+                    resetInfo.ForeColor = C.Red;
+                    resetInfo.Text = "ошибка записи";
+                }
+            };
+        }
+
+        /// <summary>
+        /// Возвращает config/engine.json к стандартным значениям.
+        /// Старый файл сохраняется как engine.json.bak.
+        /// </summary>
+        bool ResetEngine()
+        {
+            try
+            {
+                string path = EnginePath;
+
+                // резервная копия текущих значений
+                if (File.Exists(path))
+                {
+                    string bak = path + ".bak";
+                    try { File.Delete(bak); } catch { }
+                    File.Copy(path, bak, true);
+                }
+
+                /*
+                 * Стандартная конфигурация. Значения совпадают с теми,
+                 * что движок использует при отсутствии файла
+                 * (см. Config в egrsplitcore.cpp), поэтому сброс
+                 * гарантированно даёт рабочее состояние.
+                 */
+                string json =
+@"{
+  ""_comment"": ""Настройки движка. Правится через вкладку Настройки в EGRESS."",
+  ""tcp"": {
+    ""port"": 443,
+    ""pattern"": ""patterns/tls_google.bin"",
+    ""fake_sni"": ""www.google.com""
+  },
+  ""fake"": {
+    ""ttl"": 8,
+    ""repeats"": 6,
+    ""autottl"": 2,
+    ""cutoff"": 0
+  },
+  ""udp"": {
+    ""enabled"": true,
+    ""quic"": true,
+    ""quic_pattern"": ""patterns/quic_google.bin"",
+    ""repeats"": 6,
+    ""autottl"": 2,
+    ""cutoff"": 0,
+    ""ports"": [
+      { ""from"": 19294, ""to"": 19344 },
+      { ""from"": 50000, ""to"": 50100 },
+      { ""from"": 57000, ""to"": 60100 },
+      { ""from"": 27000, ""to"": 27100, ""comment"": ""Photon (матчи Phasmophobia) и Steam-игры"" },
+      { ""from"": 3478,  ""to"": 3480,  ""comment"": ""STUN/TURN"" }
+    ],
+    ""nets"": [
+      { ""net"": ""162.159.0.0"", ""bits"": 16 },
+      { ""net"": ""162.158.0.0"", ""bits"": 16 }
+    ],
+    ""exclude_ports"": [
+      { ""port"": 123, ""comment"": ""NTP — синхронизация времени"" },
+      { ""port"": 53,  ""comment"": ""DNS"" },
+      { ""port"": 137, ""comment"": ""NetBIOS"" },
+      { ""port"": 138, ""comment"": ""NetBIOS"" }
+    ]
+  }
+}
+";
+                File.WriteAllText(path, json, new UTF8Encoding(false));
+                return true;
+            }
+            catch { return false; }
         }
 
         // поля параметров движка
