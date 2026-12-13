@@ -52,7 +52,7 @@ namespace Egress
         Label lblYoutube;
         Label lblDiscord;
         Label lblVoice;
-        Label lblSpeed;
+        Label lblTorrent;
 
         // движок
         Process engine;
@@ -442,12 +442,12 @@ namespace Egress
             lblYoutube = MakeStatLabel("—", "YouTube");
             lblDiscord = MakeStatLabel("—", "Discord");
             lblVoice = MakeStatLabel("—", "голос");
-            lblSpeed = MakeStatLabel("—", "мс");
+            lblTorrent = MakeStatLabel("—", "торренты");
 
             statsPanel.Controls.Add(lblYoutube);
             statsPanel.Controls.Add(lblDiscord);
             statsPanel.Controls.Add(lblVoice);
-            statsPanel.Controls.Add(lblSpeed);
+            statsPanel.Controls.Add(lblTorrent);
 
             statsPanel.Resize += (s, e) => LayoutStats();
 
@@ -511,12 +511,12 @@ namespace Egress
             lblYoutube.Size = new Size(w, h);
             lblDiscord.Size = new Size(w, h);
             lblVoice.Size = new Size(w, h);
-            lblSpeed.Size = new Size(w, h);
+            lblTorrent.Size = new Size(w, h);
 
             lblYoutube.Location = new Point(0, 0);
             lblDiscord.Location = new Point(w, 0);
             lblVoice.Location = new Point(w * 2, 0);
-            lblSpeed.Location = new Point(w * 3, 0);
+            lblTorrent.Location = new Point(w * 3, 0);
         }
 
         // ──────────────────────────────────────────────────
@@ -968,7 +968,7 @@ namespace Egress
             set(lblYoutube);
             set(lblDiscord);
             set(lblVoice);
-            set(lblSpeed);
+            set(lblTorrent);
         }
 
         static string Caption(Label l)
@@ -981,28 +981,34 @@ namespace Egress
         {
             var th = new Thread(() =>
             {
-                int msYt;
+                int msYt, msDc, msTorrent;
                 string yt = CheckServiceTls("www.youtube.com", out msYt);
-                int msDc;
                 string dc = CheckServiceTls("gateway.discord.gg", out msDc);
-                string voice = CheckDiscordVoice();
+                string voice = CheckDiscordVoice(out msTorrent);
 
                 try
                 {
                     BeginInvoke(new Action(() =>
                     {
-                        SetService(lblYoutube, yt == "OK" ? "✓" : "✗", yt == "OK");
-                        SetService(lblDiscord, dc == "OK" ? "✓" : "✗", dc == "OK");
-                        SetService(lblVoice, voice == "OK" ? "✓" : "✗", voice == "OK");
+                        /*
+                         * У каждого сервиса своё время отклика.
+                         * значок — доступность, число — задержка в мс.
+                         */
+                        SetServiceMs(lblYoutube, yt, msYt);
+                        SetServiceMs(lblDiscord, dc, msDc);
 
-                        if (lblSpeed != null && !lblSpeed.IsDisposed)
+                        if (lblVoice != null && !lblVoice.IsDisposed)
                         {
-                            string speed = msYt > 0 ? msYt.ToString() : "—";
-                            lblSpeed.Text = speed + "\nмс";
-                            lblSpeed.ForeColor = msYt <= 0 ? C.Dim
-                                : msYt < 500 ? C.Green
-                                : msYt < 1500 ? C.Yellow : C.Red;
+                            bool ok = voice == "OK";
+                            lblVoice.Text = (ok ? "✓ " + msTorrent + " мс" : "✗ —") +
+                                            "\n" + Caption(lblVoice);
+                            lblVoice.ForeColor = ok ? SpeedColor(msTorrent) : C.Red;
                         }
+
+                        // четвёртая ячейка: скорость до торрент-трекера
+                        int msTr;
+                        string tr = CheckServiceTls("rutracker.org", out msTr);
+                        SetServiceMs(lblTorrent, tr, msTr);
                     }));
                 }
                 catch { }
@@ -1010,6 +1016,22 @@ namespace Egress
             });
             th.IsBackground = true;
             th.Start();
+        }
+
+        /// <summary>Цвет по задержке: зелёный/жёлтый/красный.</summary>
+        static Color SpeedColor(int ms)
+        {
+            if (ms <= 0) return C.Dim;
+            return ms < 500 ? C.Green : ms < 1500 ? C.Yellow : C.Red;
+        }
+
+        /// <summary>Ставит «✓ 230 мс» и цвет по задержке.</summary>
+        static void SetServiceMs(Label l, string state, int ms)
+        {
+            if (l == null || l.IsDisposed) return;
+            bool ok = state == "OK";
+            l.Text = (ok ? "✓ " + ms + " мс" : "✗ —") + "\n" + Caption(l);
+            l.ForeColor = ok ? SpeedColor(ms) : C.Red;
         }
 
         static void SetService(Label l, string val, bool ok)
@@ -1028,11 +1050,12 @@ namespace Egress
         }
 
         /// <summary>
-        /// Голос Discord идёт по UDP. Проверяем, что порт из
-        /// voice-диапазона отвечает на этом конце — значит UDP не режется.
+        /// Голос Discord идёт по UDP. Замеряем время ответа на
+        /// STUN binding request — это и есть задержка голосового канала.
         /// </summary>
-        static string CheckDiscordVoice()
+        static string CheckDiscordVoice(out int ms)
         {
+            ms = -1;
             try
             {
                 // DNS для медиа-серверов голоса
@@ -1044,6 +1067,7 @@ namespace Egress
                     if (a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
                     try
                     {
+                        var sw = Stopwatch.StartNew();
                         using (var udp = new System.Net.Sockets.UdpClient())
                         {
                             udp.Client.ReceiveTimeout = 2500;
@@ -1058,11 +1082,27 @@ namespace Egress
 
                             udp.Send(req, req.Length);
                             System.Net.IPEndPoint ep = null;
-                            var t = new Thread(() => { try { ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0); udp.Receive(ref ep); } catch { } });
+                            bool got = false;
+                            var t = new Thread(() =>
+                            {
+                                try
+                                {
+                                    ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
+                                    udp.Receive(ref ep);
+                                    got = true;
+                                }
+                                catch { }
+                            });
                             t.IsBackground = true;
                             t.Start();
                             if (!t.Join(2500)) return "таймаут";
-                            return ep != null ? "OK" : "таймаут";
+                            if (got)
+                            {
+                                sw.Stop();
+                                ms = (int)sw.ElapsedMilliseconds;
+                                return "OK";
+                            }
+                            return "таймаут";
                         }
                     }
                     catch { }
