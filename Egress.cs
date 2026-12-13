@@ -425,13 +425,44 @@ namespace Egress
             }
         }
 
-        /// <summary>Перетаскивание окна логов за свою шапку.</summary>
-        void DragLog(object sender, MouseEventArgs e)
+        /// <summary>
+        /// Перетаскивание окна логов за свою шапку.
+        ///
+        /// Реализовано вручную (запоминаем позицию курсора и двигаем
+        /// окно), а не через WM_NCLBUTTONDOWN+HTCAPTION: у окна
+        /// с Owner этот путь ненадёжен — перетаскивание не
+        /// начинается, если кнопка нажата на панели, а не на самой
+        /// форме. Ручной вариант работает всегда.
+        /// </summary>
+        bool logDragging = false;
+        Point logDragOffset;
+
+        void DragLogStart(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
             if (logForm == null || logForm.IsDisposed) return;
-            ReleaseCapture();
-            SendMessage(logForm.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+
+            logDragging = true;
+            Point screen = Control.MousePosition;
+            logDragOffset = new Point(
+                screen.X - logForm.Left,
+                screen.Y - logForm.Top);
+        }
+
+        void DragLogMove(object sender, MouseEventArgs e)
+        {
+            if (!logDragging) return;
+            if (logForm == null || logForm.IsDisposed) return;
+
+            Point screen = Control.MousePosition;
+            logForm.Location = new Point(
+                screen.X - logDragOffset.X,
+                screen.Y - logDragOffset.Y);
+        }
+
+        void DragLogEnd(object sender, MouseEventArgs e)
+        {
+            logDragging = false;
         }
 
         /// <summary>Перетаскивание окна настроек за свою шапку.</summary>
@@ -1463,7 +1494,9 @@ namespace Egress
                 using (var pen = new Pen(C.Line))
                     e.Graphics.DrawLine(pen, 0, 39, titleBar2.Width, 39);
             };
-            titleBar2.MouseDown += DragLog;
+            titleBar2.MouseDown += DragLogStart;
+            titleBar2.MouseMove += DragLogMove;
+            titleBar2.MouseUp += DragLogEnd;
 
             var logo2 = new Label();
             logo2.Text = "E";
@@ -1473,7 +1506,9 @@ namespace Egress
             logo2.TextAlign = ContentAlignment.MiddleCenter;
             logo2.Size = new Size(26, 26);
             logo2.Location = new Point(12, 7);
-            logo2.MouseDown += DragLog;
+            logo2.MouseDown += DragLogStart;
+            logo2.MouseMove += DragLogMove;
+            logo2.MouseUp += DragLogEnd;
             titleBar2.Controls.Add(logo2);
 
             var titleLbl = new Label();
@@ -1482,7 +1517,9 @@ namespace Egress
             titleLbl.ForeColor = C.Fg;
             titleLbl.AutoSize = true;
             titleLbl.Location = new Point(46, 12);
-            titleLbl.MouseDown += DragLog;
+            titleLbl.MouseDown += DragLogStart;
+            titleLbl.MouseMove += DragLogMove;
+            titleLbl.MouseUp += DragLogEnd;
             titleBar2.Controls.Add(titleLbl);
 
             var lcMin = LogTitleButton("—");
@@ -1509,7 +1546,16 @@ namespace Egress
                 }
             };
             lcClose.Location = new Point(titleBar2.Width - 40, 4);
-            logForm.Controls.Add(titleBar2);
+
+            /*
+             * ПОРЯДОК DOCK ВАЖЕН.
+             *
+             * WinForms кладёт Dock=Top контролы в обратном порядке
+             * добавления: последний добавленный оказывается выше.
+             * Шапка должна быть САМОЙ ВЕРХНЕЙ, поэтому её добавляем
+             * последней. Раньше шапку добавляли здесь, а панель
+             * инструментов ниже — и панель оказывалась над шапкой.
+             */
 
             // ── панель кнопок сверху ──
             var bar = new Panel();
@@ -1518,6 +1564,12 @@ namespace Egress
             bar.BackColor = C.Bg2;
             bar.Padding = new Padding(12, 7, 12, 7);
             logForm.Controls.Add(bar);
+            
+            /*
+             * Шапку добавляем ПОСЛЕДНЕЙ среди Dock=Top — только тогда
+             * она окажется самой верхней полосой окна.
+             */
+            logForm.Controls.Add(titleBar2);
 
             var title = new Label();
             title.Text = "Журнал соединений";
