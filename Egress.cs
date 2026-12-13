@@ -4328,30 +4328,50 @@ namespace Egress
         static bool AlreadyRunning(bool silent, bool autoStart)
         {
             bool created;
-            single = new Mutex(true, @"Global\EGRESS-single-instance", out created);
-            if (created) return false;
 
             /*
-             * Мьютекс занят. Проверяем, есть ли вообще живой процесс:
-             * если нет — замок «протух», снимаем его.
+             * ОТДЕЛЬНЫЙ объект на пробу: НЕ присваиваем в single.
+             *
+             * Раньше создавался Mutex с initiallyOwned=true прямо в single.
+             * Если замок занят чужим процессом, создаётся лишь объект
+             * синхронизации БЕЗ владения — и обёртка-.NET уничтожает его
+             * при Dispose, забирая у чужого процесса. Освобождение
+             * не принадлежащего нам мьютекса падало с исключением
+             * в финализаторе, и процесс падал через ~2 секунды:
+             * успевал мелькнуть пустой каркас окна и всё исчезало.
+             */
+            using (var probe = new Mutex(true, @"Global\EGRESS-single-instance",
+                                          out created))
+            {
+                if (created)
+                {
+                    // владение наше; пробный объект уничтожится,
+                    // поэтому для удержания замка создаём постоянный
+                    single = new Mutex(true, @"Global\EGRESS-single-instance",
+                                       out created);
+                    return !created ? true : false;
+                }
+            }
+
+            /*
+             * Мьютекс занят. Если живого процесса EGRESS нет — замок
+             * остался от зависшего/убитого экземпляра. Ждём его
+             * освобождения системой и пытаемся ещё раз.
              */
             if (!AnotherInstanceAlive())
             {
-                ReleaseSingle();
-
-                // ждём, пока система окончательно освободит объект
                 for (int i = 0; i < 20; i++)
                 {
                     Thread.Sleep(100);
-                    single = new Mutex(true, @"Global\EGRESS-single-instance", out created);
+                    single = new Mutex(true, @"Global\EGRESS-single-instance",
+                                       out created);
                     if (created) return false;
                     ReleaseSingle();
                 }
 
                 /*
-                 * Не помогло: объект держит кто-то невидимый для нас
-                 * (процесс другой сессии). Продолжаем работу без защиты —
-                 * лучше открыться, чем навсегда остаться закрытым.
+                 * Не помогло: объект держит кто-то невидимый для нас.
+                 * Запускаемся без защиты — лучше открыться, чем никогда.
                  */
                 return false;
             }
