@@ -2561,7 +2561,6 @@ namespace Egress
                             dnsNow.Text = "сейчас: " + DnsSummary();
 
                             bool dohOn = DohActuallyEnabled();
-                            bool anyFixed = false;
                             bool directWorks = false;
 
                             for (int i = 0; i < dnsTest.Length && i < dnsGrid.Rows.Count; i++)
@@ -2573,7 +2572,6 @@ namespace Egress
                                 bool sysStub = IsStubIp(sys);
                                 bool dohOk = !string.IsNullOrEmpty(doh) && !IsStubIp(doh);
                                 if (dohOk) directWorks = true;
-                                if (dohOk && sysStub) anyFixed = true;
 
                                 dnsGrid.Rows[i].Cells[1].Value = sys;
                                 dnsGrid.Rows[i].Cells[2].Value = dohIp;
@@ -2596,35 +2594,66 @@ namespace Egress
                             }
 
                             /*
-                             * Приговор по трём возможным исходам.
+                             * Приговор — по тому, что реально видит СИСТЕМА.
+                             *
+                             * Раньше главным был прямой DoH: он работал,
+                             * и писало «✓ DNS работает правильно»,
+                             * хотя колонка СИСТЕМА показывала заглушки.
+                             * Пользователю это ничего не объясняло:
+                             * его браузер ходит через систему, а не через
+                             * наш прямой запрос.
+                             *
+                             * Поэтому главный критерий — снята ли заглушка
+                             * в СИСТЕМЕ. Прямой DoH нужен лишь чтобы
+                             * понять, где именно затык.
                              */
+                            bool sysStillStub = false;
+                            bool sysAllOk = true;
+                            for (int i = 0; i < dnsTest.Length && i < dnsGrid.Rows.Count; i++)
+                            {
+                                string sys = Convert.ToString(dnsGrid.Rows[i].Cells[1].Value);
+                                bool stub = IsStubIp(sys);
+                                if (stub) { sysStillStub = true; sysAllOk = false; }
+                                if (sys == "—" || string.IsNullOrEmpty(sys)) sysAllOk = false;
+                            }
+
                             string extra;
                             Color extraColor;
-                            if (!dohOn)
+                            if (sysAllOk)
+                            {
+                                extra = "✓ Система отдаёт настоящие адреса — DoH работает.";
+                                extraColor = C.Green;
+                            }
+                            else if (!dohOn)
                             {
                                 extra = "✗ DoH НЕ применился — Windows не дал записать настройку.";
                                 extraColor = C.Red;
                             }
-                            else if (directWorks && !anyFixed)
+                            else if (sysStillStub && directWorks)
                             {
-                                extra = "DoH работает (прямой запрос даёт настоящий адрес), "
-                                      + "но Windows им не пользуется.\nНажмите «Переподключить».";
+                                extra = "⚠ DoH-сервер отдаёт верные адреса (колонка справа), "
+                                      + "но Windows ими не пользуется:\n"
+                                      + "система по-прежнему получает заглушки. "
+                                      + "Браузеры ходят через систему, поэтому подмена остаётся.\n"
+                                      + "Решение: включите DoH в самом браузере "
+                                      + "(Chrome, Firefox, Edge — «Защищённый DNS»).";
                                 extraColor = C.Yellow;
                             }
-                            else if (!directWorks)
+                            else if (sysStillStub && !directWorks)
                             {
-                                extra = "DoH-сервер тоже отдаёт заглушку — провайдер "
-                                      + "подменяет ответы глубже. Смена DNS тут не поможет.";
+                                extra = "✗ DoH-сервер тоже отдаёт заглушку — провайдер "
+                                      + "подменяет ответы глубже. Смена DNS здесь не поможет.";
                                 extraColor = C.Red;
                             }
                             else
                             {
-                                extra = "✓ DNS работает правильно.";
-                                extraColor = C.Green;
+                                extra = "DoH включён, но проверить систему не удалось "
+                                      + "(нет ответа от DoH).";
+                                extraColor = C.Dim;
                             }
 
                             dnsInfo.Text = (dnsInfo.Text.Length > 0 ? dnsInfo.Text + "\n" : "") + extra;
-                            if (!dohOn || !directWorks) dnsInfo.ForeColor = extraColor;
+                            dnsInfo.ForeColor = extraColor;
 
                             btnDoh.Enabled = true;
                         }));
