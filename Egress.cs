@@ -2460,8 +2460,12 @@ namespace Egress
             var btnDnsReset = MakeButton("Вернуть DNS", false);
             btnDnsReset.Width = 140;
             btnDnsReset.Location = new Point(160, y);
+            var btnDnsReconnect = MakeButton("Переподключить", false);
+            btnDnsReconnect.Width = 140;
+            btnDnsReconnect.Location = new Point(310, y);
             flow.Controls.Add(btnDoh);
             flow.Controls.Add(btnDnsReset);
+            flow.Controls.Add(btnDnsReconnect);
             y += 42;
 
             var dnsInfo = new Label();
@@ -2477,12 +2481,12 @@ namespace Egress
             var dnsGrid = MakeGrid();
             dnsGrid.Columns.Clear();
             dnsGrid.Columns.Add("host", "ДОМЕН");
-            dnsGrid.Columns.Add("before", "ДО");
-            dnsGrid.Columns.Add("after", "ПОСЛЕ");
+            dnsGrid.Columns.Add("before", "СИСТЕМА");
+            dnsGrid.Columns.Add("doh", "DoH НАПРЯМУЮ");
             dnsGrid.Columns.Add("res", "ИТОГ");
-            dnsGrid.Columns[0].FillWeight = 32;
-            dnsGrid.Columns[1].FillWeight = 24;
-            dnsGrid.Columns[2].FillWeight = 24;
+            dnsGrid.Columns[0].FillWeight = 30;
+            dnsGrid.Columns[1].FillWeight = 25;
+            dnsGrid.Columns[2].FillWeight = 25;
             dnsGrid.Columns[3].FillWeight = 20;
             dnsGrid.Columns[3].DefaultCellStyle.Alignment =
                 DataGridViewContentAlignment.MiddleCenter;
@@ -2508,11 +2512,9 @@ namespace Egress
                     string ip = FirstIp(h);
                     bool stub = IsStubIp(ip);
 
-                    string res = stub ? "заглушка" : "адрес";
-
-                    var row = dnsGrid.Rows[dnsGrid.Rows.Add(h, ip, "", res)];
+                    var row = dnsGrid.Rows[dnsGrid.Rows.Add(h, ip, "(нажмите Обновить)", "—")];
                     row.Cells[1].Style.ForeColor = stub ? C.Red : C.Fg;
-                    row.Cells[3].Style.ForeColor = stub ? C.Red : C.Green;
+                    row.Cells[3].Style.ForeColor = C.Dim;
                 }
 
                 if (!dohOn)
@@ -2538,69 +2540,132 @@ namespace Egress
                 {
                     string result = EnableDoh();
 
+                    /*
+                     * Прямой DoH-запрос по 443, минуя системный резолвер.
+                     * Это единственный способ отличить два случая:
+                     *   Windows не применил настройку
+                     *   провайдер подменяет и DoH
+                     */
+                    var direct = new System.Collections.Generic.List<string>();
+                    foreach (var h in dnsTest) direct.Add(DohResolve(h, "cloudflare-dns.com"));
+
                     try
                     {
                         BeginInvoke(new Action(() =>
                         {
                             dnsInfo.ForeColor = result.Contains("не заработал") ||
-                                                result.Contains("ошибка")
+                                                result.Contains("ошибка") ||
+                                                result.Contains("не включился")
                                                 ? C.Red : C.Green;
                             dnsInfo.Text = result;
                             dnsNow.Text = "сейчас: " + DnsSummary();
 
-                            /*
-                             * Таблица должна говорить правду, а не только
-                             * показывать «до/после». Если DoH не применился,
-                             * обе колонки — заглушки провайдера, и смена
-                             * DNS ничего не дала. Пишем это прямо.
-                             */
                             bool dohOn = DohActuallyEnabled();
                             bool anyFixed = false;
+                            bool directWorks = false;
 
                             for (int i = 0; i < dnsTest.Length && i < dnsGrid.Rows.Count; i++)
                             {
-                                string after = FirstIp(dnsTest[i]);
-                                dnsGrid.Rows[i].Cells[1].Value = before[i];
-                                dnsGrid.Rows[i].Cells[2].Value = after;
+                                string sys = FirstIp(dnsTest[i]);
+                                string doh = direct[i];
+                                string dohIp = string.IsNullOrEmpty(doh) ? "—" : doh;
 
-                                bool wasStub = IsStubIp(before[i]);
-                                bool nowOk = !IsStubIp(after) && after != "—";
-                                if (nowOk && wasStub) anyFixed = true;
+                                bool sysStub = IsStubIp(sys);
+                                bool dohOk = !string.IsNullOrEmpty(doh) && !IsStubIp(doh);
+                                if (dohOk) directWorks = true;
+                                if (dohOk && sysStub) anyFixed = true;
+
+                                dnsGrid.Rows[i].Cells[1].Value = sys;
+                                dnsGrid.Rows[i].Cells[2].Value = dohIp;
 
                                 dnsGrid.Rows[i].Cells[1].Style.ForeColor =
-                                    wasStub ? C.Red : C.Fg;
+                                    sysStub ? C.Red : C.Fg;
                                 dnsGrid.Rows[i].Cells[2].Style.ForeColor =
-                                    nowOk ? C.Green : C.Red;
+                                    string.IsNullOrEmpty(doh) ? C.Dim
+                                    : dohOk ? C.Green : C.Red;
 
-                                // ИТОГ по строке — сразу видно, помогло или нет
                                 string verdict;
                                 Color vc;
-                                if (nowOk && !wasStub) { verdict = "работал"; vc = C.Green; }
-                                else if (nowOk) { verdict = "✓ снят"; vc = C.Green; }
-                                else if (wasStub) { verdict = "✗ заглушка"; vc = C.Red; }
-                                else { verdict = "нет адреса"; vc = C.Yellow; }
+                                if (dohOk && !sysStub) { verdict = "работает"; vc = C.Green; }
+                                else if (dohOk) { verdict = "DoH снял"; vc = C.Green; }
+                                else if (string.IsNullOrEmpty(doh)) { verdict = "DoH не ответил"; vc = C.Yellow; }
+                                else { verdict = "✗ заглушка"; vc = C.Red; }
 
                                 dnsGrid.Rows[i].Cells[3].Value = verdict;
                                 dnsGrid.Rows[i].Cells[3].Style.ForeColor = vc;
                             }
 
-                            // итоговая строка под таблицей — самое важное
+                            /*
+                             * Приговор по трём возможным исходам.
+                             */
+                            string extra;
+                            Color extraColor;
                             if (!dohOn)
                             {
-                                dnsInfo.ForeColor = C.Red;
-                                dnsInfo.Text = (dnsInfo.Text.Length > 0 ? dnsInfo.Text + "\n" : "")
-                                    + "✗ DoH НЕ применился: Windows не дал записать настройку.\n"
-                                    + "Оба адреса — заглушки провайдера, смена DNS не помогла.";
+                                extra = "✗ DoH НЕ применился — Windows не дал записать настройку.";
+                                extraColor = C.Red;
                             }
-                            else if (!anyFixed)
+                            else if (directWorks && !anyFixed)
                             {
-                                dnsInfo.ForeColor = C.Yellow;
-                                dnsInfo.Text = (dnsInfo.Text.Length > 0 ? dnsInfo.Text + "\n" : "")
-                                    + "DoH включён, но заглушки остались: провайдер подменяет "
-                                    + "ответы и на HTTPS-уровне.";
+                                extra = "DoH работает (прямой запрос даёт настоящий адрес), "
+                                      + "но Windows им не пользуется.\nНажмите «Переподключить».";
+                                extraColor = C.Yellow;
+                            }
+                            else if (!directWorks)
+                            {
+                                extra = "DoH-сервер тоже отдаёт заглушку — провайдер "
+                                      + "подменяет ответы глубже. Смена DNS тут не поможет.";
+                                extraColor = C.Red;
+                            }
+                            else
+                            {
+                                extra = "✓ DNS работает правильно.";
+                                extraColor = C.Green;
                             }
 
+                            dnsInfo.Text = (dnsInfo.Text.Length > 0 ? dnsInfo.Text + "\n" : "") + extra;
+                            if (!dohOn || !directWorks) dnsInfo.ForeColor = extraColor;
+
                             btnDoh.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+
+            /*
+             * «Переподключить» — заставляет Windows реально перейти
+             * на DoH: перезапуск службы, сброс кеша, обновление DHCP.
+             * Без этого флаг AutoUpgrade=True, а трафик идёт по-старому.
+             */
+            btnDnsReconnect.Click += (s, e) =>
+            {
+                btnDnsReconnect.Enabled = false;
+                dnsInfo.ForeColor = C.Dim;
+                dnsInfo.Text = "переподключаю DNS...";
+
+                var th = new Thread(() =>
+                {
+                    RunPowershell("ipconfig /release");
+                    Thread.Sleep(1500);
+                    RunPowershell("ipconfig /renew");
+                    Thread.Sleep(2000);
+                    RestartDnsClient();
+                    RunPowershell("Clear-DnsClientCache");
+                    Thread.Sleep(1500);
+
+                    string ok = DnsWorks() ? "сеть работает" : "сеть не ответила";
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            dnsInfo.ForeColor = DnsWorks() ? C.Green : C.Red;
+                            dnsInfo.Text = "Переподключено: " + ok + ". Нажмите «Включить DoH» заново.";
+                            dnsNow.Text = "сейчас: " + DnsSummary();
+                            fillBefore();
+                            btnDnsReconnect.Enabled = true;
                         }));
                     }
                     catch { }
@@ -3993,6 +4058,89 @@ namespace Egress
                 return addrs != null && addrs.Length > 0;
             }
             catch { return false; }
+        }
+
+        /// <summary>
+        /// Прямой DNS-запрос через DoH (HTTPS на 443), МИНУЯ системный
+        /// резолвер.
+        ///
+        /// Зачем: провайдер перехватывает и UDP/53, и TCP/53, поэтому
+        /// проверка через system DNS всегда показывает заглушку.
+        /// Запрос к DoH-серверу по 443 обход не перехватывает —
+        /// и видно, отдаёт ли Cloudflare настоящий адрес.
+        ///
+        /// Возвращает IPv4-адрес или null, если запрос не удался.
+        /// </summary>
+        static string DohResolve(string host, string dohServer)
+        {
+            try
+            {
+                // ── 1. DNS-запрос в двоичном виде (RFC 1035) ──
+                var msg = new System.Collections.Generic.List<byte>();
+                msg.Add(0x00); msg.Add(0x00);        // ID
+                msg.Add(0x01); msg.Add(0x00);        // flags: standard query
+                msg.Add(0x00); msg.Add(0x01);        // QDCOUNT
+                msg.Add(0x00); msg.Add(0x00);        // ANCOUNT
+                msg.Add(0x00); msg.Add(0x00);        // NSCOUNT
+                msg.Add(0x00); msg.Add(0x00);        // ARCOUNT
+                foreach (var label in host.Split('.'))
+                {
+                    msg.Add((byte)label.Length);
+                    foreach (char c in label) msg.Add((byte)c);
+                }
+                msg.Add(0x00);                        // конец имени
+                msg.Add(0x00); msg.Add(0x01);        // type A
+                msg.Add(0x00); msg.Add(0x01);        // class IN
+
+                // ── 2. HTTPS POST на DoH-сервер ──
+                var psi = new ProcessStartInfo("powershell",
+                    "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" +
+                    "$b=[byte[]]@(" + string.Join(",", msg.ToArray()) + ");" +
+                    "try { $r = Invoke-WebRequest -Uri 'https://" + dohServer +
+                    "/dns-query' -Method Post -Body $b " +
+                    "-ContentType 'application/dns-message' -Headers @{accept='application/dns-message'} " +
+                    "-TimeoutSec 8 -UseBasicParsing -ErrorAction Stop;" +
+                    "[Convert]::ToBase64String($r.Content) } catch { '' }\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                var p = Process.Start(psi);
+                string b64 = p.StandardOutput.ReadToEnd().Trim();
+                p.WaitForExit(12000);
+                if (b64.Length == 0) return null;
+
+                // ── 3. разбор ответа: ищем A-запись ──
+                byte[] resp = Convert.FromBase64String(b64);
+                int ancount = (resp[6] << 8) | resp[7];
+                if (ancount <= 0) return null;
+
+                int idx = 12;
+                // пропускаем вопрос
+                while (idx < resp.Length && resp[idx] != 0)
+                    idx += resp[idx] + 1;
+                idx += 5;   // 0x00 + type(2) + class(2)
+
+                for (int a = 0; a < ancount && idx + 12 <= resp.Length; a++)
+                {
+                    // сжатое имя (2 байта) или полное
+                    if ((resp[idx] & 0xC0) == 0xC0) idx += 2;
+                    else while (idx < resp.Length && resp[idx] != 0) idx += resp[idx] + 1;
+
+                    if (idx + 10 > resp.Length) break;
+                    int type = (resp[idx] << 8) | resp[idx + 1];
+                    int rdlen = (resp[idx + 8] << 8) | resp[idx + 9];
+                    idx += 10;
+
+                    if (type == 1 && rdlen == 4 && idx + 4 <= resp.Length)
+                        return resp[idx] + "." + resp[idx + 1] + "." +
+                               resp[idx + 2] + "." + resp[idx + 3];
+
+                    idx += rdlen;
+                }
+                return null;
+            }
+            catch { return null; }
         }
 
         /// <summary>Смотрит, отдаётся ли домену заглушка вместо адреса.</summary>
