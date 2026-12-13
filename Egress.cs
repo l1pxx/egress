@@ -2454,16 +2454,40 @@ namespace Egress
             flow.Controls.Add(dnsNow);
             y += 28;
 
-            var btnDoh = MakeButton("Включить DoH", true);
-            btnDoh.Width = 150;
-            btnDoh.Location = new Point(0, y);
+            /*
+             * Выбор DNS-сервера.
+             *
+             * Почему это важно: у разных провайдеров перехвачены разные
+             * серверы. На этой сети Cloudflare (1.1.1.1) и Google
+             * (8.8.8.8) отдают заглушки 8.47.69.0/8.6.112.0,
+             * а Quad9 (9.9.9.9) — настоящие адреса.
+             * Поэтому перед установкой каждый сервер проверяется.
+             */
+            var dnsPick = MakeCombo(new string[] {
+                "Quad9 — 9.9.9.9 (рекомендую)",
+                "Cloudflare — 1.1.1.1",
+                "Google — 8.8.8.8",
+                "Quad9 второй — 149.112.112.112"
+            });
+            dnsPick.Location = new Point(0, y);
+            dnsPick.Width = 300;
+            flow.Controls.Add(dnsPick);
+            y += 42;
+
+            var btnApplyDns = MakeButton("Применить DNS", true);
+            btnApplyDns.Width = 150;
+            btnApplyDns.Location = new Point(0, y);
+            var btnCheckDns = MakeButton("Проверить", false);
+            btnCheckDns.Width = 110;
+            btnCheckDns.Location = new Point(160, y);
             var btnDnsReset = MakeButton("Вернуть DNS", false);
             btnDnsReset.Width = 140;
-            btnDnsReset.Location = new Point(160, y);
+            btnDnsReset.Location = new Point(280, y);
             var btnDnsReconnect = MakeButton("Переподключить", false);
             btnDnsReconnect.Width = 140;
-            btnDnsReconnect.Location = new Point(310, y);
-            flow.Controls.Add(btnDoh);
+            btnDnsReconnect.Location = new Point(430, y);
+            flow.Controls.Add(btnApplyDns);
+            flow.Controls.Add(btnCheckDns);
             flow.Controls.Add(btnDnsReset);
             flow.Controls.Add(btnDnsReconnect);
             y += 42;
@@ -2526,136 +2550,31 @@ namespace Egress
 
             fillBefore();
 
-            btnDoh.Click += (s, e) =>
+            btnApplyDns.Click += (s, e) =>
             {
-                btnDoh.Enabled = false;
-                dnsInfo.ForeColor = C.Dim;
-                dnsInfo.Text = "включаю...";
+                int pick = dnsPick.SelectedIndex < 0 ? 0 : dnsPick.SelectedIndex;
+                string[] servers = DnsChoices[pick];
 
-                // запоминаем «до» до любых изменений
-                var before = new System.Collections.Generic.List<string>();
-                foreach (var h in dnsTest) before.Add(FirstIp(h));
+                btnApplyDns.Enabled = false;
+                dnsInfo.ForeColor = C.Dim;
+                dnsInfo.Text = "проверяю " + DnsChoiceNames[pick] + " ...";
 
                 var th = new Thread(() =>
                 {
-                    string result = EnableDoh();
-
-                    /*
-                     * Прямой DoH-запрос по 443, минуя системный резолвер.
-                     * Это единственный способ отличить два случая:
-                     *   Windows не применил настройку
-                     *   провайдер подменяет и DoH
-                     */
-                    var direct = new System.Collections.Generic.List<string>();
-                    foreach (var h in dnsTest) direct.Add(DohResolve(h, "cloudflare-dns.com"));
+                    string result = ApplyDnsServer(servers, false);
 
                     try
                     {
                         BeginInvoke(new Action(() =>
                         {
-                            dnsInfo.ForeColor = result.Contains("не заработал") ||
-                                                result.Contains("ошибка") ||
-                                                result.Contains("не включился")
-                                                ? C.Red : C.Green;
+                            bool bad = result.StartsWith("✗") ||
+                                       result.Contains("ошибка") ||
+                                       result.Contains("возвращены");
+                            dnsInfo.ForeColor = bad ? C.Red : C.Green;
                             dnsInfo.Text = result;
                             dnsNow.Text = "сейчас: " + DnsSummary();
-
-                            bool dohOn = DohActuallyEnabled();
-                            bool directWorks = false;
-
-                            for (int i = 0; i < dnsTest.Length && i < dnsGrid.Rows.Count; i++)
-                            {
-                                string sys = FirstIp(dnsTest[i]);
-                                string doh = direct[i];
-                                string dohIp = string.IsNullOrEmpty(doh) ? "—" : doh;
-
-                                bool sysStub = IsStubIp(sys);
-                                bool dohOk = !string.IsNullOrEmpty(doh) && !IsStubIp(doh);
-                                if (dohOk) directWorks = true;
-
-                                dnsGrid.Rows[i].Cells[1].Value = sys;
-                                dnsGrid.Rows[i].Cells[2].Value = dohIp;
-
-                                dnsGrid.Rows[i].Cells[1].Style.ForeColor =
-                                    sysStub ? C.Red : C.Fg;
-                                dnsGrid.Rows[i].Cells[2].Style.ForeColor =
-                                    string.IsNullOrEmpty(doh) ? C.Dim
-                                    : dohOk ? C.Green : C.Red;
-
-                                string verdict;
-                                Color vc;
-                                if (dohOk && !sysStub) { verdict = "работает"; vc = C.Green; }
-                                else if (dohOk) { verdict = "DoH снял"; vc = C.Green; }
-                                else if (string.IsNullOrEmpty(doh)) { verdict = "DoH не ответил"; vc = C.Yellow; }
-                                else { verdict = "✗ заглушка"; vc = C.Red; }
-
-                                dnsGrid.Rows[i].Cells[3].Value = verdict;
-                                dnsGrid.Rows[i].Cells[3].Style.ForeColor = vc;
-                            }
-
-                            /*
-                             * Приговор — по тому, что реально видит СИСТЕМА.
-                             *
-                             * Раньше главным был прямой DoH: он работал,
-                             * и писало «✓ DNS работает правильно»,
-                             * хотя колонка СИСТЕМА показывала заглушки.
-                             * Пользователю это ничего не объясняло:
-                             * его браузер ходит через систему, а не через
-                             * наш прямой запрос.
-                             *
-                             * Поэтому главный критерий — снята ли заглушка
-                             * в СИСТЕМЕ. Прямой DoH нужен лишь чтобы
-                             * понять, где именно затык.
-                             */
-                            bool sysStillStub = false;
-                            bool sysAllOk = true;
-                            for (int i = 0; i < dnsTest.Length && i < dnsGrid.Rows.Count; i++)
-                            {
-                                string sys = Convert.ToString(dnsGrid.Rows[i].Cells[1].Value);
-                                bool stub = IsStubIp(sys);
-                                if (stub) { sysStillStub = true; sysAllOk = false; }
-                                if (sys == "—" || string.IsNullOrEmpty(sys)) sysAllOk = false;
-                            }
-
-                            string extra;
-                            Color extraColor;
-                            if (sysAllOk)
-                            {
-                                extra = "✓ Система отдаёт настоящие адреса — DoH работает.";
-                                extraColor = C.Green;
-                            }
-                            else if (!dohOn)
-                            {
-                                extra = "✗ DoH НЕ применился — Windows не дал записать настройку.";
-                                extraColor = C.Red;
-                            }
-                            else if (sysStillStub && directWorks)
-                            {
-                                extra = "⚠ DoH-сервер отдаёт верные адреса (колонка справа), "
-                                      + "но Windows ими не пользуется:\n"
-                                      + "система по-прежнему получает заглушки. "
-                                      + "Браузеры ходят через систему, поэтому подмена остаётся.\n"
-                                      + "Решение: включите DoH в самом браузере "
-                                      + "(Chrome, Firefox, Edge — «Защищённый DNS»).";
-                                extraColor = C.Yellow;
-                            }
-                            else if (sysStillStub && !directWorks)
-                            {
-                                extra = "✗ DoH-сервер тоже отдаёт заглушку — провайдер "
-                                      + "подменяет ответы глубже. Смена DNS здесь не поможет.";
-                                extraColor = C.Red;
-                            }
-                            else
-                            {
-                                extra = "DoH включён, но проверить систему не удалось "
-                                      + "(нет ответа от DoH).";
-                                extraColor = C.Dim;
-                            }
-
-                            dnsInfo.Text = (dnsInfo.Text.Length > 0 ? dnsInfo.Text + "\n" : "") + extra;
-                            dnsInfo.ForeColor = extraColor;
-
-                            btnDoh.Enabled = true;
+                            fillBefore();
+                            btnApplyDns.Enabled = true;
                         }));
                     }
                     catch { }
@@ -2665,36 +2584,34 @@ namespace Egress
             };
 
             /*
-             * «Переподключить» — заставляет Windows реально перейти
-             * на DoH: перезапуск службы, сброс кеша, обновление DHCP.
-             * Без этого флаг AutoUpgrade=True, а трафик идёт по-старому.
+             * Проверка сервера БЕЗ применения: только смотрим,
+             * отдаёт ли он заглушки. Полезно перед установкой.
              */
-            btnDnsReconnect.Click += (s, e) =>
+            btnCheckDns.Click += (s, e) =>
             {
-                btnDnsReconnect.Enabled = false;
+                int pick = dnsPick.SelectedIndex < 0 ? 0 : dnsPick.SelectedIndex;
+                string[] servers = DnsChoices[pick];
+
+                btnCheckDns.Enabled = false;
                 dnsInfo.ForeColor = C.Dim;
-                dnsInfo.Text = "переподключаю DNS...";
+                dnsInfo.Text = "проверяю " + DnsChoiceNames[pick] + " ...";
 
                 var th = new Thread(() =>
                 {
-                    RunPowershell("ipconfig /release");
-                    Thread.Sleep(1500);
-                    RunPowershell("ipconfig /renew");
-                    Thread.Sleep(2000);
-                    RestartDnsClient();
-                    RunPowershell("Clear-DnsClientCache");
-                    Thread.Sleep(1500);
+                    int clean, total;
+                    string detail = CheckDnsServer(servers, out clean, out total);
 
-                    string ok = DnsWorks() ? "сеть работает" : "сеть не ответила";
                     try
                     {
                         BeginInvoke(new Action(() =>
                         {
-                            dnsInfo.ForeColor = DnsWorks() ? C.Green : C.Red;
-                            dnsInfo.Text = "Переподключено: " + ok + ". Нажмите «Включить DoH» заново.";
-                            dnsNow.Text = "сейчас: " + DnsSummary();
-                            fillBefore();
-                            btnDnsReconnect.Enabled = true;
+                            bool good = clean > 0;
+                            dnsInfo.ForeColor = good ? C.Green : C.Red;
+                            dnsInfo.Text = DnsChoiceNames[pick] + ": " +
+                                           clean + " из " + total + " чистых" +
+                                           (good ? "" : " — сервер отдаёт заглушки") +
+                                           "\n" + detail;
+                            btnCheckDns.Enabled = true;
                         }));
                     }
                     catch { }
@@ -2711,7 +2628,7 @@ namespace Egress
 
                 var th = new Thread(() =>
                 {
-                    dnsBackup.Clear();          // возвращаем к текущему состоянию
+                    dnsBackup.Clear();
                     string r = RestoreDns();
                     try
                     {
@@ -2722,6 +2639,41 @@ namespace Egress
                             dnsNow.Text = "сейчас: " + DnsSummary();
                             fillBefore();
                             btnDnsReset.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+
+            btnDnsReconnect.Click += (s, e) =>
+            {
+                btnDnsReconnect.Enabled = false;
+                dnsInfo.ForeColor = C.Dim;
+                dnsInfo.Text = "переподключаю DNS...";
+
+                var th = new Thread(() =>
+                {
+                    RunPowershell("ipconfig /release");
+                    Thread.Sleep(1500);
+                    RunPowershell("ipconfig /renew");
+                    Thread.Sleep(2000);
+                    RestartDnsClient();
+                    RunPowershell("Clear-DnsClientCache");
+                    Thread.Sleep(1500);
+
+                    bool ok = DnsWorks();
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            dnsInfo.ForeColor = ok ? C.Green : C.Red;
+                            dnsInfo.Text = "Переподключено: " +
+                                           (ok ? "сеть работает" : "сеть не ответила");
+                            dnsNow.Text = "сейчас: " + DnsSummary();
+                            fillBefore();
+                            btnDnsReconnect.Enabled = true;
                         }));
                     }
                     catch { }
@@ -4187,6 +4139,183 @@ namespace Egress
                 return addrs == null || addrs.Length == 0;
             }
             catch { return true; }
+        }
+
+        // ─────────────────────────────────────────
+        //  DNS: выбор сервера и проверка на заглушки
+        // ─────────────────────────────────────────
+        /*
+         * Почему не DoH.
+         *
+         * На этой сети провайдер перехватывает UDP/53 и TCP/53:
+         * любой запрос к 1.1.1.1 или 8.8.8.8 возвращает заглушки
+         * 8.47.69.0 / 8.6.112.0. При этом 9.9.9.9 (Quad9) отдаёт
+         * НАСТОЯЩИЕ адреса по обычному UDP — проверено 5 из 5.
+         *
+         * Значит DoH не нужен и неудобен (требует прав на реестр,
+         * перезапуска службы). Достаточно выбрать сервер,
+         * который не перехвачен.
+         */
+
+        /// <summary>DNS-серверы на выбор: пара адресов.</summary>
+        static readonly string[][] DnsChoices = {
+            new[] { "9.9.9.9", "149.112.112.112" },        // Quad9
+            new[] { "1.1.1.1", "1.0.0.1" },                // Cloudflare
+            new[] { "8.8.8.8", "8.8.4.4" },                // Google
+            new[] { "149.112.112.112", "9.9.9.9" }         // Quad9 второй
+        };
+
+        static readonly string[] DnsChoiceNames = {
+            "Quad9 — 9.9.9.9",
+            "Cloudflare — 1.1.1.1",
+            "Google — 8.8.8.8",
+            "Quad9 второй — 149.112.112.112"
+        };
+
+        /// <summary>
+        /// Отправляет A-запрос прямо на сервер (UDP/53) в обход
+        /// системного резолвера. Возвращает первый IPv4 или null.
+        /// </summary>
+        static string QueryDnsDirect(string server, string host)
+        {
+            try
+            {
+                using (var udp = new System.Net.Sockets.UdpClient())
+                {
+                    udp.Client.ReceiveTimeout = 4000;
+
+                    var msg = new System.Collections.Generic.List<byte>();
+                    msg.Add(0xAB); msg.Add(0xCD);   // ID
+                    msg.Add(0x01); msg.Add(0x00);   // flags
+                    msg.Add(0x00); msg.Add(0x01);   // QDCOUNT
+                    msg.Add(0x00); msg.Add(0x00);
+                    msg.Add(0x00); msg.Add(0x00);
+                    msg.Add(0x00); msg.Add(0x00);
+                    foreach (var label in host.Split('.'))
+                    {
+                        msg.Add((byte)label.Length);
+                        foreach (char c in label) msg.Add((byte)c);
+                    }
+                    msg.Add(0x00);
+                    msg.Add(0x00); msg.Add(0x01);   // type A
+                    msg.Add(0x00); msg.Add(0x01);   // class IN
+
+                    byte[] req = msg.ToArray();
+                    udp.Send(req, req.Length, server, 53);
+
+                    var ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0);
+                    byte[] resp = udp.Receive(ref ep);
+                    if (resp == null || resp.Length < 12) return null;
+
+                    int ancount = (resp[6] << 8) | resp[7];
+                    int idx = 12;
+                    while (idx < resp.Length && resp[idx] != 0)
+                        idx += resp[idx] + 1;
+                    idx += 5;   // 0x00, type(2), class(2)
+
+                    for (int a = 0; a < ancount && idx + 12 <= resp.Length; a++)
+                    {
+                        if ((resp[idx] & 0xC0) == 0xC0) idx += 2;
+                        else while (idx < resp.Length && resp[idx] != 0)
+                            idx += resp[idx] + 1;
+
+                        if (idx + 10 > resp.Length) break;
+                        int type = (resp[idx] << 8) | resp[idx + 1];
+                        int rdlen = (resp[idx + 8] << 8) | resp[idx + 9];
+                        idx += 10;
+
+                        if (type == 1 && rdlen == 4 && idx + 4 <= resp.Length)
+                            return resp[idx] + "." + resp[idx + 1] + "." +
+                                   resp[idx + 2] + "." + resp[idx + 3];
+
+                        idx += rdlen;
+                    }
+                    return null;
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>
+        /// Проверяет сервер на доменах, которые провайдер подменяет.
+        /// Возвращает «чистых» из «всего» и сам текст для экрана.
+        /// </summary>
+        static string CheckDnsServer(string[] servers, out int clean, out int total)
+        {
+            string[] probes = { "itch.io", "frankerfacez.com", "signal.org", "klipy.com" };
+            clean = 0;
+            total = probes.Length;
+
+            var lines = new StringBuilder();
+            foreach (var h in probes)
+            {
+                string ip = null;
+                // пробуем основной, потом второй
+                foreach (var s in servers)
+                {
+                    ip = QueryDnsDirect(s, h);
+                    if (ip != null) break;
+                }
+
+                bool ok = ip != null && !IsStubIp(ip);
+                if (ok) clean++;
+
+                lines.AppendLine("  " + (ok ? "✓" : "✗") + " " + h + " → " + (ip ?? "нет ответа"));
+            }
+            return lines.ToString().Trim();
+        }
+
+        /// <summary>
+        /// Ставит выбранные DNS-серверы на активные интерфейсы.
+        /// Перед этим проверяет, что сервер не отдаёт заглушки.
+        /// </summary>
+        string ApplyDnsServer(string[] servers, bool force)
+        {
+            if (!IsAdmin()) return "нужны права администратора";
+
+            int clean, total;
+            string detail = CheckDnsServer(servers, out clean, out total);
+
+            if (clean == 0 && !force)
+                return "✗ Сервер отдаёт заглушки (" + clean + " из " + total +
+                       ").\n" + detail + "\nВыберите другой сервер.";
+
+            // снимок для отката
+            if (dnsBackup.Count == 0) dnsBackup.AddRange(ReadDnsState());
+
+            var sb = new StringBuilder();
+            try
+            {
+                foreach (var s in ReadDnsState())
+                {
+                    string alias = InterfaceAliasOf(s.Index);
+                    if (alias == null) continue;
+
+                    RunPowershell(
+                        "Set-DnsClientServerAddress -InterfaceIndex " + s.Index +
+                        " -ServerAddresses ('" + string.Join("','", servers) + "')");
+                    sb.AppendLine("DNS: " + string.Join(", ", servers) + " на «" + alias + "»");
+                }
+
+                RestartDnsClient();
+                RunPowershell("Clear-DnsClientCache");
+                Thread.Sleep(1500);
+
+                if (!DnsWorks())
+                {
+                    string restored = RestoreDns();
+                    return "Интернет не отвечает — настройки возвращены.\n" + restored;
+                }
+
+                sb.AppendLine("Проверка сервера: " + clean + " из " + total + " чистых");
+                sb.AppendLine(detail);
+                return sb.ToString().Trim();
+            }
+            catch (Exception ex)
+            {
+                string restored = RestoreDns();
+                return "ошибка: " + ex.Message + "\n" + restored;
+            }
         }
 
         /// <summary>
