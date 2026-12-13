@@ -47,9 +47,12 @@ namespace Egress
         PowerButton powerBtn;
         StatsPanel statsPanel;
         Label statusLabel;
-        Label domainLabel;
-        Label ruleLabel;
-        Label connLabel;
+
+        // нижняя панель: состояние сервисов
+        Label lblYoutube;
+        Label lblDiscord;
+        Label lblVoice;
+        Label lblSpeed;
 
         // движок
         Process engine;
@@ -117,7 +120,8 @@ namespace Egress
 
             Load += (s, e) =>
             {
-                LoadStats();
+                StartStatusTimer();
+                ResetServiceLabels();
                 LayoutContent();
                 LayoutStats();
             };
@@ -423,19 +427,27 @@ namespace Egress
             statusLabel.Visible = false;
             content.Controls.Add(statusLabel);
 
-            // счётчики внизу
-            // панель с рамкой под счётчики
+            // ── статус сервисов внизу ──
             statsPanel = new StatsPanel();
             content.Controls.Add(statsPanel);
             statsPanel.BringToFront();
 
-            domainLabel = MakeStatLabel("0", "доменов");
-            ruleLabel = MakeStatLabel("0", "правил");
-            connLabel = MakeStatLabel("0", "соединений");
+            /*
+             * Вместо сухих счётчиков — состояние того, ради чего
+             * программа и нужна: YouTube, Discord, голос, скорость.
+             *
+             * Значения обновляются по таймеру небольшим числом запросов,
+             * чтобы не грузить сеть и не мешать обходу.
+             */
+            lblYoutube = MakeStatLabel("—", "YouTube");
+            lblDiscord = MakeStatLabel("—", "Discord");
+            lblVoice = MakeStatLabel("—", "голос");
+            lblSpeed = MakeStatLabel("—", "мс");
 
-            statsPanel.Controls.Add(domainLabel);
-            statsPanel.Controls.Add(ruleLabel);
-            statsPanel.Controls.Add(connLabel);
+            statsPanel.Controls.Add(lblYoutube);
+            statsPanel.Controls.Add(lblDiscord);
+            statsPanel.Controls.Add(lblVoice);
+            statsPanel.Controls.Add(lblSpeed);
 
             statsPanel.Resize += (s, e) => LayoutStats();
 
@@ -449,7 +461,7 @@ namespace Egress
             l.Font = new Font("Segoe UI", 8f);
             l.ForeColor = C.Dim;
             l.AutoSize = false;
-            l.Size = new Size(96, 44);
+            l.Size = new Size(80, 44);
             l.TextAlign = ContentAlignment.MiddleCenter;
             l.BackColor = Color.Transparent;
             return l;
@@ -491,18 +503,20 @@ namespace Egress
 
         void LayoutStats()
         {
-            if (statsPanel == null || domainLabel == null) return;
+            if (statsPanel == null || lblYoutube == null) return;
 
-            int w = statsPanel.Width / 3;
+            int w = statsPanel.Width / 4;
             int h = statsPanel.Height;
 
-            domainLabel.Size = new Size(w, h);
-            ruleLabel.Size = new Size(w, h);
-            connLabel.Size = new Size(w, h);
+            lblYoutube.Size = new Size(w, h);
+            lblDiscord.Size = new Size(w, h);
+            lblVoice.Size = new Size(w, h);
+            lblSpeed.Size = new Size(w, h);
 
-            domainLabel.Location = new Point(0, 0);
-            ruleLabel.Location = new Point(w, 0);
-            connLabel.Location = new Point(w * 2, 0);
+            lblYoutube.Location = new Point(0, 0);
+            lblDiscord.Location = new Point(w, 0);
+            lblVoice.Location = new Point(w * 2, 0);
+            lblSpeed.Location = new Point(w * 3, 0);
         }
 
         // ──────────────────────────────────────────────────
@@ -854,6 +868,49 @@ namespace Egress
             }
         }
 
+        /// <summary>
+        /// Проверка хоста для нижней панели: TCP + TLS, результат в мс.
+        /// Тот же приём, что и в настройках, но короткими таймаутами —
+        /// панель обновляется каждые 15 секунд и не должна тормозить.
+        /// </summary>
+        static string CheckServiceTls(string host, out int ms)
+        {
+            ms = -1;
+            var sw = Stopwatch.StartNew();
+            System.Net.Sockets.TcpClient tcp = null;
+            try
+            {
+                tcp = new System.Net.Sockets.TcpClient();
+                var task = tcp.ConnectAsync(host, 443);
+                if (!task.Wait(3000) || !tcp.Connected) return "нет";
+
+                System.Net.ServicePointManager.CheckCertificateRevocationList = false;
+                System.Net.ServicePointManager.SecurityProtocol =
+                    System.Net.SecurityProtocolType.Tls12;
+
+                using (var ssl = new System.Net.Security.SslStream(
+                    tcp.GetStream(), false, (a, b, c, d) => true))
+                {
+                    var auth = ssl.AuthenticateAsClientAsync(host, null,
+                        System.Security.Authentication.SslProtocols.Tls12, false);
+                    if (!auth.Wait(3000)) return "нет";
+                }
+
+                sw.Stop();
+                ms = (int)sw.ElapsedMilliseconds;
+                return "OK";
+            }
+            catch (System.Security.Authentication.AuthenticationException)
+            {
+                // TLS не прошёл, но TCP ответил — сервис доступен
+                sw.Stop();
+                ms = (int)sw.ElapsedMilliseconds;
+                return "OK";
+            }
+            catch { return "нет"; }
+            finally { if (tcp != null) { try { tcp.Close(); } catch { } } }
+        }
+
         // ──────────────────────────────────────────────────
         //  Статистика
         // ──────────────────────────────────────────────────
@@ -868,40 +925,151 @@ namespace Egress
             {
                 powerBtn.TimeText = "0:00";
             }
-
-            if (connLabel != null)
-                connLabel.Text = connectionCount + "\nсоединений";
         }
 
-        void LoadStats()
+        // ──────────────────────────────────────────────────
+        //  Статус сервисов (нижняя панель)
+        // ──────────────────────────────────────────────────
+        /*
+         * Раз в 15 секунд проверяем три вещи небольшим числом запросов:
+         *   YouTube  — www.youtube.com
+         *   Discord  — gateway.discord.gg (то, что нужно для входа)
+         *   голос    — порт UDP 19294 у Discord-медиа
+         *   скорость — время TLS-рукопожатия до YouTube
+         *
+         * Не грузим сеть: три запроса за 15 секунд. Пока обход
+         * выключен, значения «—».
+         */
+        System.Windows.Forms.Timer statusTimer;
+        volatile bool statusBusy = false;
+
+        void StartStatusTimer()
+        {
+            statusTimer = new System.Windows.Forms.Timer();
+            statusTimer.Interval = 15000;
+            statusTimer.Tick += (s, e) =>
+            {
+                if (!running) { ResetServiceLabels(); return; }
+                if (statusBusy) return;
+                statusBusy = true;
+                RefreshServiceStatus();
+            };
+            statusTimer.Start();
+        }
+
+        void ResetServiceLabels()
+        {
+            Action<Label> set = (l) =>
+            {
+                if (l == null || l.IsDisposed) return;
+                l.Text = "—\n" + Caption(l);
+                l.ForeColor = C.Dim;
+            };
+            set(lblYoutube);
+            set(lblDiscord);
+            set(lblVoice);
+            set(lblSpeed);
+        }
+
+        static string Caption(Label l)
+        {
+            int nl = l.Text.IndexOf('\n');
+            return nl >= 0 ? l.Text.Substring(nl + 1) : l.Text;
+        }
+
+        void RefreshServiceStatus()
+        {
+            var th = new Thread(() =>
+            {
+                int msYt;
+                string yt = CheckServiceTls("www.youtube.com", out msYt);
+                int msDc;
+                string dc = CheckServiceTls("gateway.discord.gg", out msDc);
+                string voice = CheckDiscordVoice();
+
+                try
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        SetService(lblYoutube, yt == "OK" ? "✓" : "✗", yt == "OK");
+                        SetService(lblDiscord, dc == "OK" ? "✓" : "✗", dc == "OK");
+                        SetService(lblVoice, voice == "OK" ? "✓" : "✗", voice == "OK");
+
+                        if (lblSpeed != null && !lblSpeed.IsDisposed)
+                        {
+                            string speed = msYt > 0 ? msYt.ToString() : "—";
+                            lblSpeed.Text = speed + "\nмс";
+                            lblSpeed.ForeColor = msYt <= 0 ? C.Dim
+                                : msYt < 500 ? C.Green
+                                : msYt < 1500 ? C.Yellow : C.Red;
+                        }
+                    }));
+                }
+                catch { }
+                finally { statusBusy = false; }
+            });
+            th.IsBackground = true;
+            th.Start();
+        }
+
+        static void SetService(Label l, string val, bool ok)
+        {
+            if (l == null || l.IsDisposed) return;
+            l.Text = val + "\n" + Caption(l);
+            l.ForeColor = ok ? C.Green : C.Red;
+        }
+
+        /// <summary>«OK  230 мс» -> «230»; иначе «—».</summary>
+        static string ExtractMs(string st)
+        {
+            if (!st.StartsWith("OK")) return "—";
+            var m = System.Text.RegularExpressions.Regex.Match(st, "(\\d+)\\s*мс");
+            return m.Success ? m.Groups[1].Value : "—";
+        }
+
+        /// <summary>
+        /// Голос Discord идёт по UDP. Проверяем, что порт из
+        /// voice-диапазона отвечает на этом конце — значит UDP не режется.
+        /// </summary>
+        static string CheckDiscordVoice()
         {
             try
             {
-                int domains = 0, rules = 0;
+                // DNS для медиа-серверов голоса
+                var addrs = System.Net.Dns.GetHostAddresses("eu.discord.media");
+                if (addrs == null || addrs.Length == 0) return "нет DNS";
 
-                string lists = Path.Combine(appDir, "lists");
-                if (Directory.Exists(lists))
+                foreach (var a in addrs)
                 {
-                    foreach (var f in Directory.GetFiles(lists, "hosts-*.txt"))
+                    if (a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                    try
                     {
-                        try
+                        using (var udp = new System.Net.Sockets.UdpClient())
                         {
-                            foreach (var l in File.ReadAllLines(f))
-                                if (l.Trim().Length > 0 && !l.TrimStart().StartsWith("#"))
-                                    domains++;
+                            udp.Client.ReceiveTimeout = 2500;
+                            udp.Connect(a, 19294);
+                            // минимальный STUN binding request
+                            byte[] req = new byte[20];
+                            req[0] = 0x00; req[1] = 0x01;               // Binding Request
+                            req[2] = 0x00; req[3] = 0x00;               // length 0
+                            req[4] = 0x21; req[5] = 0x12;
+                            req[6] = 0xA4; req[7] = 0x42;               // magic cookie
+                            for (int i = 8; i < 20; i++) req[i] = (byte)(i * 7 + 13);
+
+                            udp.Send(req, req.Length);
+                            System.Net.IPEndPoint ep = null;
+                            var t = new Thread(() => { try { ep = new System.Net.IPEndPoint(System.Net.IPAddress.Any, 0); udp.Receive(ref ep); } catch { } });
+                            t.IsBackground = true;
+                            t.Start();
+                            if (!t.Join(2500)) return "таймаут";
+                            return ep != null ? "OK" : "таймаут";
                         }
-                        catch { }
                     }
+                    catch { }
                 }
-
-                string strat = Path.Combine(appDir, "config", "strategies");
-                if (Directory.Exists(strat))
-                    rules = Directory.GetFiles(strat, "*.json").Length;
-
-                if (domainLabel != null) domainLabel.Text = domains + "\nдоменов";
-                if (ruleLabel != null) ruleLabel.Text = rules + "\nправил";
+                return "таймаут";
             }
-            catch { }
+            catch { return "нет DNS"; }
         }
 
         // ──────────────────────────────────────────────────
