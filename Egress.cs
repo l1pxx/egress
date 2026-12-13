@@ -4010,11 +4010,26 @@ namespace Egress
                 RunPowershell(
                     "foreach ($ip in @('1.1.1.1','1.0.0.1','8.8.8.8','8.8.4.4')) { " +
                     "try { Set-DnsClientDohServerAddress -ServerAddress $ip " +
-                    "-AutoUpgradeToDoh $true -AllowFallbackToUdp $false " +
+                    "-AutoUpgrade $true -AllowFallbackToUdp $false " +
                     "-ErrorAction Stop } catch { } }");
 
                 RunPowershell("Clear-DnsClientCache");
                 Thread.Sleep(1200);
+
+                /*
+                 * Проверяем, что DoH РЕАЛЬНО включился.
+                 *
+                 * Раньше код молча «успешно» писал DoH включён, хотя
+                 * параметр назывался неверно (-AutoUpgradeToDoh вместо
+                 * -AutoUpgrade) и PowerShell возвращал ошибку, которую
+                 * глотал catch. Пользователь видел «включено», а в
+                 * действительности ничего не менялось.
+                 */
+                if (!DohActuallyEnabled())
+                {
+                    string restored = RestoreDns();
+                    return "DoH не включился (PowerShell отказал).\n" + restored;
+                }
 
                 // ── контроль: не остались ли без интернета ──
                 if (!DnsWorks())
@@ -4031,6 +4046,30 @@ namespace Egress
                 string restored = RestoreDns();
                 return "ошибка: " + ex.Message + "\n" + restored;
             }
+        }
+
+        /// <summary>
+        /// Проверяет, что DoH действительно включён на уровне системы
+        /// (AutoUpgrade = True у наших серверов).
+        /// </summary>
+        static bool DohActuallyEnabled()
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("powershell",
+                    "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" +
+                    "Get-DnsClientDohServerAddress | Where-Object { $_.ServerAddress -eq '1.1.1.1' } " +
+                    "| Select-Object -ExpandProperty AutoUpgrade\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                var p = Process.Start(psi);
+                string outp = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(8000);
+                return outp.ToLower().Contains("true");
+            }
+            catch { return false; }
         }
 
         /// <summary>
@@ -4060,7 +4099,7 @@ namespace Egress
                 RunPowershell(
                     "foreach ($ip in @('1.1.1.1','1.0.0.1','8.8.8.8','8.8.4.4')) { " +
                     "try { Set-DnsClientDohServerAddress -ServerAddress $ip " +
-                    "-AutoUpgradeToDoh $false -ErrorAction Stop } catch { } }");
+                    "-AutoUpgrade $false -ErrorAction Stop } catch { } }");
 
                 RunPowershell("Clear-DnsClientCache");
                 Thread.Sleep(800);
