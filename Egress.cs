@@ -3642,12 +3642,129 @@ namespace Egress
                 Advice = admin ? "" : "Запустите программу от имени администратора"
             });
 
+            // 13. Кеш Discord
+            /*
+             * Discord держит в кеше старые данные, и после смены
+             * конфигурации голосовой канал может не подниматься —
+             * клиент берёт устаревший адрес. Zapret чистит Cache,
+             * Code Cache и GPUCache через service.bat; повторяем это.
+             */
+            long cacheMb = 0;
+            bool cacheExists = false;
+            foreach (var ver in new[] { "discord", "discordptb", "discordcanary" })
+            {
+                foreach (var sub in new[] { "Cache", "Code Cache", "GPUCache" })
+                {
+                    string p2 = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                        ver, sub);
+                    if (!Directory.Exists(p2)) continue;
+                    cacheExists = true;
+                    try
+                    {
+                        foreach (var f in new DirectoryInfo(p2).EnumerateFiles("*",
+                                     SearchOption.AllDirectories))
+                            cacheMb += f.Length;
+                    }
+                    catch { }
+                }
+            }
+            cacheMb = cacheMb / (1024 * 1024);
+
+            list.Add(new DiagResult
+            {
+                Name = "Кеш Discord",
+                Ok = !cacheExists || cacheMb < 200,
+                Status = cacheExists ? (cacheMb + " МБ") : "не найден",
+                Advice = cacheMb >= 200 ? "Большой кеш — очистите, если голос не работает"
+                       : "",
+                Fixable = cacheExists
+            });
+
             return list;
         }
 
         bool IsAdmin()
         {
             return Program.IsAdmin();
+        }
+
+        // ── кеш Discord ──
+        /// <summary>Кеш, который чистит zapret: Cache, Code Cache, GPUCache.</summary>
+        static readonly string[] DiscordCacheDirs = { "Cache", "Code Cache", "GPUCache" };
+
+        /// <summary>Версии Discord, у которых может быть кеш.</summary>
+        static readonly string[] DiscordFlavors = { "discord", "discordptb", "discordcanary" };
+
+        /// <summary>Размер кеша Discord в мегабайтах.</summary>
+        static long DiscordCacheSize()
+        {
+            long total = 0;
+            string ro = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            foreach (var ver in DiscordFlavors)
+                foreach (var sub in DiscordCacheDirs)
+                {
+                    string p = Path.Combine(ro, ver, sub);
+                    if (!Directory.Exists(p)) continue;
+                    try
+                    {
+                        foreach (var f in new DirectoryInfo(p).EnumerateFiles("*",
+                                     SearchOption.AllDirectories))
+                        {
+                            total += f.Length;
+                        }
+                    }
+                    catch { }
+                }
+            return total / (1024 * 1024);
+        }
+
+        /// <summary>
+        /// Закрывает Discord и удаляет кеш.
+        /// Аккаунт, сервера и настройки не затрагиваются — только кеш.
+        /// </summary>
+        static bool ClearDiscordCache()
+        {
+            bool any = false;
+
+            // закрываем Discord, иначе папки заняты
+            foreach (var name in new[] { "Discord", "DiscordPTB", "DiscordCanary" })
+            {
+                try
+                {
+                    foreach (var p in Process.GetProcessesByName(name))
+                    {
+                        try { p.Kill(); p.WaitForExit(3000); } catch { }
+                    }
+                }
+                catch { }
+            }
+
+            string ro = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            foreach (var ver in DiscordFlavors)
+                foreach (var sub in DiscordCacheDirs)
+                {
+                    string p = Path.Combine(ro, ver, sub);
+                    if (!Directory.Exists(p)) continue;
+                    try
+                    {
+                        Directory.Delete(p, true);
+                        any = true;
+                    }
+                    catch
+                    {
+                        // папка может быть занята — пробуем очистить содержимое
+                        try
+                        {
+                            foreach (var f in Directory.GetFiles(p))
+                                try { File.Delete(f); } catch { }
+                            any = true;
+                        }
+                        catch { }
+                    }
+                }
+
+            return any;
         }
 
         bool IsProxyEnabled()
@@ -3916,6 +4033,38 @@ namespace Egress
                 if (!IsAdmin())
                     failed.Add("права администратора (запустите от админа)");
 
+                /*
+                 * 7. Кеш Discord.
+                 *
+                 * Чистим ТОЛЬКО после явного согласия: это данные
+                 * пользователя, и Discord придётся закрыть.
+                 * Спросить надо из UI-потока, поэтому вопрос задаём
+                 * здесь до BeginInvoke, а результат потом покажем.
+                 */
+                bool cacheCleared = false;
+                long cacheMb = DiscordCacheSize();
+                if (cacheMb > 0)
+                {
+                    DialogResult answer = DialogResult.No;
+                    try
+                    {
+                        Invoke(new Action(() =>
+                        {
+                            answer = MessageBox.Show(
+                                "Очистить кеш Discord (" + cacheMb + " МБ)?\n\n" +
+                                "Discord будет закрыт, кеш удалён.\n" +
+                                "Аккаунт, сервера и настройки не затрагиваются.\n\n" +
+                                "Помогает, если голос не подключается.",
+                                "EGRESS — кеш Discord",
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                        }));
+
+                        if (answer == DialogResult.Yes)
+                            cacheCleared = ClearDiscordCache();
+                    }
+                    catch { }
+                }
+
                 // показываем результат
                 try
                 {
@@ -3925,12 +4074,13 @@ namespace Egress
                         {
                             summary.Text = "нечего исправлять";
                             summary.ForeColor = C.Green;
-                        }
-                        else
+                        }                        else
                         {
                             var sb = new StringBuilder();
                             if (done.Count > 0)
                                 sb.Append("исправлено: " + string.Join(", ", done.ToArray()));
+                            if (cacheCleared)
+                                sb.Append((sb.Length > 0 ? "  |  " : "") + "кеш Discord очищен");
                             if (failed.Count > 0)
                             {
                                 if (sb.Length > 0) sb.Append("  |  ");
