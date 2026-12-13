@@ -3814,6 +3814,51 @@ namespace Egress
                 , Fixable = true
             });
 
+            /*
+             * 2b. Файлы драйвера.
+             *
+             * Движок кладёт WinDivert.dll и WinDivert64.sys рядом с
+             * egrsplitcore.exe. Если .sys нет или он битый, служба
+             * остаётся в состоянии «остановлен», а движок падает
+             * с ошибкой WinDivertOpen. Проверяем и версию .dll.
+             */
+            string wdDll = Path.Combine(appDir, "WinDivert.dll");
+            string wdSys = Path.Combine(appDir, "WinDivert64.sys");
+            string wdSys32 = Path.Combine(appDir, "WinDivert32.sys");
+
+            bool dllOk = File.Exists(wdDll);
+            bool sysOk = File.Exists(wdSys) || File.Exists(wdSys32);
+
+            string wdVer = "—";
+            long wdSize = 0;
+            try
+            {
+                if (dllOk)
+                {
+                    var fvi = System.Diagnostics.FileVersionInfo.GetVersionInfo(wdDll);
+                    if (!string.IsNullOrEmpty(fvi.FileVersion))
+                        wdVer = fvi.FileVersion;
+                    wdSize = new FileInfo(wdDll).Length;
+                }
+            }
+            catch { }
+
+            var wdDetail = new StringBuilder();
+            if (dllOk) wdDetail.Append("dll " + (wdSize / 1024) + " КБ");
+            else wdDetail.Append("dll НЕТ");
+            wdDetail.Append(", ");
+            wdDetail.Append(sysOk ? "sys есть" : "sys НЕТ");
+            if (wdVer != "—") wdDetail.Append(", v" + wdVer);
+
+            list.Add(new DiagResult
+            {
+                Name = "Файлы WinDivert",
+                Ok = dllOk && sysOk,
+                Status = wdDetail.ToString(),
+                Advice = (dllOk && sysOk) ? ""
+                       : "Не хватает файлов драйвера рядом с egrsplitcore.exe"
+            });
+
             // 3. Системный прокси
             bool proxyOn = IsProxyEnabled();
             list.Add(new DiagResult
@@ -3879,6 +3924,26 @@ namespace Egress
                 Ok = conflict.Length == 0,
                 Status = conflict.Length == 0 ? "не найдены" : conflict,
                 Advice = conflict.Length == 0 ? "" : "Могут ломать обход, закройте их"
+            });
+
+            /*
+             * 6b. Другие обходчики.
+             *
+             * Отдельная проверка: два DPI-обхода одновременно не
+             * работают — WinDivert не даёт встать второму обработчику
+             * на тот же фильтр. Один из них молча не работает,
+             * и это выглядит как «обход включён, а сайты рвутся».
+             */
+            bool dpiFixable;
+            string dpiApps = FindDpiBypassApps(out dpiFixable);
+            list.Add(new DiagResult
+            {
+                Name = "Другие обходчики",
+                Ok = dpiApps.Length == 0,
+                Status = dpiApps.Length == 0 ? "не найдены" : dpiApps,
+                Advice = dpiApps.Length == 0 ? ""
+                       : "Работают вместе с EGRESS — один из обходов не действует. Закройте их",
+                Fixable = dpiFixable
             });
 
             // 7. Движок
@@ -4885,6 +4950,69 @@ namespace Egress
                 return "";
             }
             catch { return ""; }
+        }
+
+        /// <summary>
+        /// Другие DPI-обходчики — их нельзя держать запущенными
+        /// одновременно с EGRESS.
+        ///
+        /// Почему: WinDivert открывает обработчик на фильтр, и второй
+        /// процесс на тот же слой не встаёт. Один из обходов просто
+        /// не работает, причём молча — интернет «есть», а сайты рвутся.
+        /// Список взят из zapret2 (conflicts.rs).
+        /// </summary>
+        static readonly string[][] DpiBypassApps = {
+            new[] { "winws",        "zapret v1 (Flowseal)" },
+            new[] { "winws2",       "zapret v2 (winws2)" },
+            new[] { "goodbyedpi",   "GoodbyeDPI" },
+            new[] { "spoofdpi",     "SpoofDPI" },
+            new[] { "byedpi",       "ByeDPI" },
+            new[] { "ciadpi",       "ByeDPI (ciadpi)" }
+        };
+
+        static readonly string[] DpiBypassServices = {
+            "zapret", "GoodbyeDPI", "winws", "winws2"
+        };
+
+        /// <summary>
+        /// Находит запущенные чужие обходчики.
+        /// Возвращает имена найденных или пустую строку.
+        /// </summary>
+        string FindDpiBypassApps(out bool fixable)
+        {
+            fixable = false;
+            var found = new List<string>();
+
+            // 1) процессы
+            foreach (var app in DpiBypassApps)
+            {
+                try
+                {
+                    foreach (var p in Process.GetProcessesByName(app[0]))
+                    {
+                        found.Add(app[1] + " (PID " + p.Id + ")");
+                        fixable = true;
+                    }
+                }
+                catch { }
+            }
+
+            // 2) службы
+            foreach (var svc in DpiBypassServices)
+            {
+                try
+                {
+                    string st = CheckService(svc);
+                    if (st == "Running")
+                    {
+                        found.Add("служба " + svc);
+                        fixable = true;
+                    }
+                }
+                catch { }
+            }
+
+            return found.Count == 0 ? "" : string.Join(", ", found.ToArray());
         }
 
         string FindConflict()
