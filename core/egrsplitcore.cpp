@@ -1459,39 +1459,16 @@ int main(int argc, char **argv) {
     std::string excl_dir = base + "lists";
 
     /*
-     * Профиль из config\profiles.json применяется ко всем параметрам.
-     * Аргументы командной строки имеют приоритет над профилем.
+     * config\profiles.json БОЛЬШЕ НЕ ЧИТАЕТСЯ.
+     *
+     * Раньше профиль затирал параметры из engine.json после его загрузки:
+     * fake_ttl, split_pos, seqovl, fake_sni, ip_id_zero. Пользователь
+     * менял TTL в настройках, а движок работал со старым значением
+     * из профиля — настройки были декорацией.
+     *
+     * Теперь единственный источник параметров — engine.json,
+     * а приёмы (fake/split/drop) задаются в стратегиях.
      */
-    ProfileStore ps;
-    bool prof_loaded = ps.load(base + "config\\profiles.json");
-    if (prof_loaded && !rt.cfg.profile_name.empty()) ps.active = rt.cfg.profile_name;
-    if (prof_loaded) {
-        const ProfileValues *pv = ps.current();
-        if (pv) {
-            std::string sp = pv->get("split_pos", "midsld");
-            if (rt.cfg.split_pos == -2) {   // не переопределено аргументом
-                if (sp == "midsld") rt.cfg.split_pos = -2;
-                else if (sp == "sni") rt.cfg.split_pos = -1;
-                else rt.cfg.split_pos = pv->get_int("split_pos", -2);
-            }
-            if (rt.cfg.seqovl == 568) rt.cfg.seqovl = pv->get_int("seqovl", 568);
-            rt.cfg.seqovl_mode = pv->get_int("mode", 1);
-            rt.cfg.use_fake = pv->get_bool("fake", true);
-            std::string fs = pv->get("fake_sni", "www.google.com");
-            if (!fs.empty()) strncpy_s(rt.cfg.fake_sni, fs.c_str(), 255);
-            rt.cfg.fake_ttl = pv->get_int("fake_ttl", 8);
-            rt.cfg.ipid_zero = pv->get_bool("ip_id_zero", false);
-            std::string pat = pv->get("pattern", "patterns/tls_google.bin");
-            if (!pat.empty()) {
-                for (auto &c : pat) if (c == '/') c = '\\';
-                rt.cfg.seqovl_pattern = base + pat;
-            }
-            printf("[egrsplitcore] профиль: %s (%s)\n", ps.active.c_str(),
-                   pv->get("description", "").c_str());
-        } else {
-            printf("[egrsplitcore] профиль '%s' не найден в profiles.json\n", ps.active.c_str());
-        }
-    }
 
     if (rt.cfg.hosts.empty() && rt.cfg.ipset.empty()) {
         int nh = load_glob(lists_dir, "hosts", &rt.hosts, nullptr);

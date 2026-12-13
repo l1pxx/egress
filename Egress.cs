@@ -1793,7 +1793,7 @@ namespace Egress
         int currentSection = 0;
 
         static readonly string[] Sections = {
-            "Основные", "Сервисы", "Диагностика", "Списки", "Подбор", "О программе"
+            "Основные", "Стратегии", "Сервисы", "Диагностика", "Списки", "Подбор", "О программе"
         };
 
         public SettingsForm(string dir)
@@ -1899,11 +1899,12 @@ namespace Egress
             switch (idx)
             {
                 case 0: BuildGeneral(); break;
-                case 1: BuildServices(); break;
-                case 2: BuildDiagnostics(); break;
-                case 3: BuildLists(); break;
-                case 4: BuildPicker(); break;
-                case 5: BuildAbout(); break;
+                case 1: BuildStrategies(); break;
+                case 2: BuildServices(); break;
+                case 3: BuildDiagnostics(); break;
+                case 4: BuildLists(); break;
+                case 5: BuildPicker(); break;
+                case 6: BuildAbout(); break;
             }
 
             /*
@@ -2085,64 +2086,6 @@ namespace Egress
             };
             y += 44;
 
-            // ── Параметры движка ──
-            AddTitle("ПАРАМЕТРЫ ДВИЖКА", ref y);
-            y += 4;
-
-            // сетка: 4 колонки по 110 px
-            int colW = 110;
-            int colH = 56;
-
-            paramBoxes.Clear();
-
-            // строка 1: TCP
-            AddParamAt("TTL фейка",   "fake_ttl",     0 * colW, y);
-            AddParamAt("Повторов",    "fake_repeats", 1 * colW, y);
-            AddParamAt("AutoTTL",     "fake_autottl", 2 * colW, y);
-            AddParamAt("Cutoff",      "fake_cutoff",  3 * colW, y);
-            y += colH;
-
-            // строка 2: UDP
-            AddParamAt("UDP повторов", "udp_repeats", 0 * colW, y);
-            AddParamAt("UDP AutoTTL",  "udp_autottl", 1 * colW, y);
-            AddParamAt("UDP cutoff",   "udp_cutoff",  2 * colW, y);
-            y += colH;
-
-            // порты голоса
-            var portsLabel = new Label();
-            portsLabel.Text = "Порты голоса";
-            portsLabel.ForeColor = C.Dim;
-            portsLabel.Font = new Font("Segoe UI", 8.5f);
-            portsLabel.AutoSize = true;
-            portsLabel.Location = new Point(0, y);
-            flow.Controls.Add(portsLabel);
-            y += 20;
-
-            var portsBox = new NiceBox(false);
-            portsBox.Size = new Size(Math.Min(LayoutWidth - 20, 520), 34);
-            portsBox.Location = new Point(0, y);
-            portsBox.Text = LoadPorts();
-            flow.Controls.Add(portsBox);
-            y += 42;
-
-            var btnSave = MakeButton("Сохранить", true);
-            btnSave.Location = new Point(0, y);
-            var saveInfo = new Label();
-            saveInfo.Text = "";
-            saveInfo.ForeColor = C.Green;
-            saveInfo.AutoSize = true;
-            saveInfo.Location = new Point(150, y + 8);
-            flow.Controls.Add(saveInfo);
-
-            btnSave.Click += (s, e) =>
-            {
-                bool ok = SaveEngine(portsBox.Text);
-                saveInfo.ForeColor = ok ? C.Green : C.Red;
-                saveInfo.Text = ok ? "сохранено (Стоп → Старт)" : "ошибка записи";
-            };
-            flow.Controls.Add(btnSave);
-            y += 48;
-
             // ── hosts ──
             AddTitle("ПОДМЕНА АДРЕСОВ (HOSTS)", ref y);
             AddText("Домены, которым Windows подставляет другой адрес", ref y);
@@ -2253,11 +2196,6 @@ namespace Egress
                     resetInfo.ForeColor = C.Green;
                     resetInfo.Text = "сброшено";
 
-                    // перечитываем поля, чтобы настройки совпали с файлом
-                    foreach (var kv in paramBoxes)
-                        kv.Value.Text = ReadEngineValue(kv.Key);
-                    portsBox.Text = LoadPorts();
-
                     combo.SelectedItem = "www.google.com";
                     if (combo.SelectedIndex < 0) combo.Text = "www.google.com";
                 }
@@ -2338,28 +2276,6 @@ namespace Egress
                 return true;
             }
             catch { return false; }
-        }
-
-        // поля параметров движка
-        System.Collections.Generic.Dictionary<string, NiceBox> paramBoxes =
-            new System.Collections.Generic.Dictionary<string, NiceBox>();
-
-        void AddParamAt(string label, string key, int x, int y)
-        {
-            var l = new Label();
-            l.Text = label;
-            l.ForeColor = C.Dim;
-            l.Font = new Font("Segoe UI", 8.5f);
-            l.AutoSize = true;
-            l.Location = new Point(x, y);
-            flow.Controls.Add(l);
-
-            var nb = new NiceBox(false);
-            nb.Size = new Size(92, 34);
-            nb.Location = new Point(x, y + 18);
-            nb.Text = ReadEngineValue(key);
-            flow.Controls.Add(nb);
-            paramBoxes[key] = nb;
         }
 
         // ─────────────────────────────────────────
@@ -2463,60 +2379,6 @@ namespace Egress
                 }
             }
             return -1;
-        }
-
-        string LoadPorts()
-        {
-            try
-            {
-                string t = EngineText;
-                // собираем все from-to из массива ports
-                var ms = System.Text.RegularExpressions.Regex.Matches(
-                    t, "\"from\"\\s*:\\s*(\\d+)\\s*,\\s*\"to\"\\s*:\\s*(\\d+)");
-                var parts = new System.Collections.Generic.List<string>();
-                foreach (System.Text.RegularExpressions.Match m in ms)
-                    parts.Add(m.Groups[1].Value + "-" + m.Groups[2].Value);
-                return string.Join(", ", parts.ToArray());
-            }
-            catch { return ""; }
-        }
-
-        bool SaveEngine(string ports)
-        {
-            try
-            {
-                string t = EngineText;
-                foreach (var kv in paramBoxes)
-                {
-                    string key = kv.Key;
-                    string val = kv.Value.Text.Trim();
-                    if (val.Length == 0) continue;
-
-                    string section = "";
-                    string field = key;
-                    if (key.StartsWith("fake_")) { section = "fake"; field = key.Substring(5); }
-                    else if (key.StartsWith("udp_")) { section = "udp"; field = key.Substring(4); }
-                    else if (key.StartsWith("tcp_")) { section = "tcp"; field = key.Substring(4); }
-
-                    // заменяем только внутри нужной секции
-                    int si = section.Length > 0 ? t.IndexOf("\"" + section + "\"") : 0;
-                    if (si < 0) continue;
-                    int open = t.IndexOf('{', si);
-                    if (open < 0) continue;
-                    int close = FindMatching(t, open);
-                    if (close < 0) continue;
-
-                    string scope = t.Substring(open, close - open);
-                    string newScope = System.Text.RegularExpressions.Regex.Replace(
-                        scope, "\"" + field + "\"\\s*:\\s*-?\\d+",
-                        "\"" + field + "\": " + val);
-
-                    t = t.Substring(0, open) + newScope + t.Substring(close);
-                }
-                File.WriteAllText(EnginePath, t, new UTF8Encoding(false));
-                return true;
-            }
-            catch { return false; }
         }
 
         string LoadHostsRules()
@@ -4310,6 +4172,261 @@ namespace Egress
                 }
             };
             flow.Controls.Add(btn);
+        }
+
+        // ─────────────────────────────────────────
+        //  Стратегии
+        // ─────────────────────────────────────────
+        /*
+         * Редактор config\strategies\*.json.
+         *
+         * Слева — список стратегий, справа — поля выбранной:
+         * приоритет, списки, фейк (SNI + TTL), разрез (позиция + seqovl).
+         *
+         * Правим ТОЛЬКО поля, которыми действительно управляет
+         * стратегия. Числовые параметры движка (TTL по умолчанию,
+         * повторы, порты) живут в engine.json и здесь не дублируются.
+         */
+        void BuildStrategies()
+        {
+            int y = 0;
+
+            AddTitle("СТРАТЕГИИ", ref y);
+            AddText("Какая стратегия сработает для домена: файлы config\\strategies", ref y);
+            y += 6;
+
+            // ── список стратегий ──
+            var grid = MakeGrid();
+            grid.Columns.Clear();
+            grid.Columns.Add("name", "СТРАТЕГИЯ");
+            grid.Columns.Add("prio", "ПРИОРИТЕТ");
+            grid.Columns.Add("items", "СПИСОК");
+            grid.Columns.Add("en", "ВКЛ");
+            grid.Columns[0].FillWeight = 34;
+            grid.Columns[1].FillWeight = 16;
+            grid.Columns[2].FillWeight = 38;
+            grid.Columns[3].FillWeight = 12;
+            grid.Columns[1].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            grid.Columns[3].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+
+            grid.Location = new Point(0, y);
+            grid.Size = new Size(LayoutWidth, 300);
+            grid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            flow.Controls.Add(grid);
+            y += 310;
+
+            // ── поля редактирования ──
+            AddTitle("НАСТРОЙКИ СТРАТЕГИИ", ref y);
+            y += 4;
+
+            var lblName = new Label();
+            lblName.Text = "выберите стратегию";
+            lblName.ForeColor = C.Fg;
+            lblName.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            lblName.AutoSize = true;
+            lblName.Location = new Point(0, y);
+            flow.Controls.Add(lblName);
+            y += 30;
+
+            int colW2 = 150;
+            int rowH = 56;
+
+            var boxPrio = new NiceBox(false);
+            var boxSni = new NiceBox(false);
+            var boxTtl = new NiceBox(false);
+            var boxAt = new NiceBox(false);
+            var boxOvl = new NiceBox(false);
+            var boxItems = new NiceBox(false);
+
+            Action<string, NiceBox, int, int> put = (label, box, x, yy) =>
+            {
+                var l = new Label();
+                l.Text = label;
+                l.ForeColor = C.Dim;
+                l.Font = new Font("Segoe UI", 8.5f);
+                l.AutoSize = true;
+                l.Location = new Point(x, yy);
+                flow.Controls.Add(l);
+                box.Size = new Size(132, 34);
+                box.Location = new Point(x, yy + 18);
+                flow.Controls.Add(box);
+            };
+
+            put("Приоритет", boxPrio, 0, y);
+            put("TTL фейка", boxTtl, colW2, y);
+            put("Позиция разреза", boxAt, colW2 * 2, y);
+            y += rowH;
+
+            put("Фейковый SNI", boxSni, 0, y);
+            put("Перекрытие (seqovl)", boxOvl, colW2, y);
+            y += rowH;
+
+            put("Список доменов", boxItems, 0, y);
+            boxItems.Size = new Size(282, 34);
+            y += rowH + 8;
+
+            // подсказка
+            var hint = new Label();
+            hint.Text = "Позиция разреза: midsld — середина домена, sni — начало, число — байты.";
+            hint.ForeColor = C.Dim;
+            hint.AutoSize = true;
+            hint.Font = new Font("Segoe UI", 8f);
+            hint.Location = new Point(0, y);
+            flow.Controls.Add(hint);
+            y += 26;
+
+            var btnSave = MakeButton("Сохранить", true);
+            btnSave.Location = new Point(0, y);
+            var btnOpen = MakeButton("Открыть файл", false);
+            btnOpen.Location = new Point(130, y);
+            var saveInfo = new Label();
+            saveInfo.Text = "";
+            saveInfo.ForeColor = C.Green;
+            saveInfo.AutoSize = true;
+            saveInfo.Location = new Point(268, y + 10);
+            flow.Controls.Add(saveInfo);
+            flow.Controls.Add(btnSave);
+            flow.Controls.Add(btnOpen);
+
+            // выбранный файл
+            string currentFile = null;
+            string currentText = null;
+
+            Action loadFields = () =>
+            {
+                if (currentText == null) return;
+                boxPrio.Text = Match(currentText, "\"priority\"\\s*:\\s*(\\d+)", "");
+                boxTtl.Text = Match(currentText, "\"ttl\"\\s*:\\s*(\\d+)", "");
+                boxAt.Text = Match(currentText, "\"at\"\\s*:\\s*\"([^\"]+)\"", "");
+                boxOvl.Text = Match(currentText, "\"seqovl\"\\s*:\\s*(\\d+)", "");
+                boxSni.Text = Match(currentText, "\"sni\"\\s*:\\s*\"([^\"]+)\"", "");
+                boxItems.Text = Match(currentText, "\"items\"\\s*:\\s*\"([^\"]+)\"", "");
+            };
+
+            Action reload = () =>
+            {
+                grid.Rows.Clear();
+                string dir = Path.Combine(appDir, "config", "strategies");
+                if (!Directory.Exists(dir)) return;
+                foreach (var f in Directory.GetFiles(dir, "*.json"))
+                {
+                    try
+                    {
+                        string c = File.ReadAllText(f, Encoding.UTF8);
+                        string nm = Match(c, "\"name\"\\s*:\\s*\"([^\"]+)\"", Path.GetFileNameWithoutExtension(f));
+                        string pr = Match(c, "\"priority\"\\s*:\\s*(\\d+)", "");
+                        string it = Match(c, "\"items\"\\s*:\\s*\"([^\"]+)\"", "все домены");
+                        string en = c.Contains("\"enabled\": false") || c.Contains("\"enabled\":false") ? "нет" : "да";
+                        grid.Rows.Add(nm, pr, it, en);
+                    }
+                    catch { }
+                }
+                grid.Sort(grid.Columns[1], System.ComponentModel.ListSortDirection.Descending);
+            };
+
+            reload();
+
+            grid.SelectionChanged += (s, e) =>
+            {
+                if (grid.SelectedRows.Count == 0) return;
+                string nm = grid.SelectedRows[0].Cells[0].Value as string;
+                if (string.IsNullOrEmpty(nm)) return;
+
+                string dir = Path.Combine(appDir, "config", "strategies");
+                currentFile = null;
+                foreach (var f in Directory.GetFiles(dir, "*.json"))
+                {
+                    string c = File.ReadAllText(f, Encoding.UTF8);
+                    string n2 = Match(c, "\"name\"\\s*:\\s*\"([^\"]+)\"", "");
+                    if (n2 == nm)
+                    {
+                        currentFile = f;
+                        currentText = c;
+                        break;
+                    }
+                }
+                if (currentFile == null) return;
+
+                lblName.Text = nm;
+                loadFields();
+                saveInfo.Text = "";
+            };
+
+            btnSave.Click += (s, e) =>
+            {
+                if (currentFile == null || currentText == null)
+                {
+                    saveInfo.ForeColor = C.Yellow;
+                    saveInfo.Text = "сначала выберите стратегию";
+                    return;
+                }
+
+                try
+                {
+                    string t = currentText;
+
+                    // приоритет и TTL — числа
+                    t = ReplaceFirst(t, "\"priority\"\\s*:\\s*\\d+", "\"priority\": " + NumOr(boxPrio.Text, "10"));
+                    if (boxTtl.Text.Trim().Length > 0)
+                        t = ReplaceFirst(t, "\"ttl\"\\s*:\\s*\\d+", "\"ttl\": " + NumOr(boxTtl.Text, "8"));
+                    if (boxOvl.Text.Trim().Length > 0)
+                        t = ReplaceFirst(t, "\"seqovl\"\\s*:\\s*\\d+", "\"seqovl\": " + NumOr(boxOvl.Text, "568"));
+
+                    // строки
+                    if (boxAt.Text.Trim().Length > 0)
+                        t = ReplaceFirst(t, "\"at\"\\s*:\\s*\"[^\"]*\"", "\"at\": \"" + boxAt.Text.Trim() + "\"");
+                    if (boxSni.Text.Trim().Length > 0)
+                        t = ReplaceFirst(t, "\"sni\"\\s*:\\s*\"[^\"]*\"", "\"sni\": \"" + boxSni.Text.Trim() + "\"");
+                    if (boxItems.Text.Trim().Length > 0)
+                        t = ReplaceFirst(t, "\"items\"\\s*:\\s*\"[^\"]*\"", "\"items\": \"" + boxItems.Text.Trim() + "\"");
+
+                    // резервная копия
+                    string bak = currentFile + ".bak";
+                    try { File.Delete(bak); } catch { }
+                    File.Copy(currentFile, bak, true);
+
+                    File.WriteAllText(currentFile, t, new UTF8Encoding(false));
+                    currentText = t;
+
+                    saveInfo.ForeColor = C.Green;
+                    saveInfo.Text = "сохранено (ВЫКЛ → ВКЛ)";
+                    reload();
+                }
+                catch (Exception ex)
+                {
+                    saveInfo.ForeColor = C.Red;
+                    saveInfo.Text = "ошибка: " + ex.Message;
+                }
+            };
+
+            btnOpen.Click += (s, e) =>
+            {
+                if (currentFile == null) { saveInfo.ForeColor = C.Yellow; saveInfo.Text = "выберите стратегию"; return; }
+                try { System.Diagnostics.Process.Start(currentFile); } catch { }
+            };
+        }
+
+        /// <summary>Первое совпадение регулярного выражения или def.</summary>
+        static string Match(string text, string pattern, string def)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(text, pattern);
+            return m.Success ? m.Groups[1].Value : def;
+        }
+
+        /// <summary>Заменяет первое совпадение целиком (включая имя поля).</summary>
+        static string ReplaceFirst(string text, string pattern, string repl)
+        {
+            var re = new System.Text.RegularExpressions.Regex(pattern);
+            var m = re.Match(text);
+            if (!m.Success) return text;
+            return text.Substring(0, m.Index) + repl + text.Substring(m.Index + m.Length);
+        }
+
+        /// <summary>Число из строки, иначе def.</summary>
+        static string NumOr(string s, string def)
+        {
+            int v;
+            return int.TryParse(s.Trim(), out v) ? v.ToString() : def;
         }
 
         // ─────────────────────────────────────────
