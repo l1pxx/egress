@@ -2480,17 +2480,21 @@ namespace Egress
             var btnCheckDns = MakeButton("Проверить", false);
             btnCheckDns.Width = 110;
             btnCheckDns.Location = new Point(160, y);
+            var btnRefreshDns = MakeButton("Обновить", false);
+            btnRefreshDns.Width = 110;
+            btnRefreshDns.Location = new Point(280, y);
             var btnDnsReset = MakeButton("Вернуть DNS", false);
-            btnDnsReset.Width = 140;
-            btnDnsReset.Location = new Point(280, y);
+            btnDnsReset.Width = 120;
+            btnDnsReset.Location = new Point(400, y);
             var btnDnsReconnect = MakeButton("Переподключить", false);
-            btnDnsReconnect.Width = 140;
-            btnDnsReconnect.Location = new Point(430, y);
+            btnDnsReconnect.Width = 130;
+            btnDnsReconnect.Location = new Point(0, y + 44);
             flow.Controls.Add(btnApplyDns);
             flow.Controls.Add(btnCheckDns);
+            flow.Controls.Add(btnRefreshDns);
             flow.Controls.Add(btnDnsReset);
             flow.Controls.Add(btnDnsReconnect);
-            y += 42;
+            y += 92;
 
             var dnsInfo = new Label();
             dnsInfo.Text = "";
@@ -2505,14 +2509,12 @@ namespace Egress
             var dnsGrid = MakeGrid();
             dnsGrid.Columns.Clear();
             dnsGrid.Columns.Add("host", "ДОМЕН");
-            dnsGrid.Columns.Add("before", "СИСТЕМА");
-            dnsGrid.Columns.Add("doh", "DoH НАПРЯМУЮ");
+            dnsGrid.Columns.Add("before", "СЕЙЧАС");
             dnsGrid.Columns.Add("res", "ИТОГ");
-            dnsGrid.Columns[0].FillWeight = 30;
-            dnsGrid.Columns[1].FillWeight = 25;
-            dnsGrid.Columns[2].FillWeight = 25;
-            dnsGrid.Columns[3].FillWeight = 20;
-            dnsGrid.Columns[3].DefaultCellStyle.Alignment =
+            dnsGrid.Columns[0].FillWeight = 46;
+            dnsGrid.Columns[1].FillWeight = 32;
+            dnsGrid.Columns[2].FillWeight = 22;
+            dnsGrid.Columns[2].DefaultCellStyle.Alignment =
                 DataGridViewContentAlignment.MiddleCenter;
             dnsGrid.Location = new Point(0, y);
             dnsGrid.Size = new Size(LayoutWidth, 150);
@@ -2529,26 +2531,36 @@ namespace Egress
             Action fillBefore = () =>
             {
                 dnsGrid.Rows.Clear();
-                bool dohOn = DohActuallyEnabled();
 
+                int stubs = 0;
                 foreach (var h in dnsTest)
                 {
                     string ip = FirstIp(h);
                     bool stub = IsStubIp(ip);
+                    if (stub) stubs++;
 
-                    var row = dnsGrid.Rows[dnsGrid.Rows.Add(h, ip, "(нажмите Обновить)", "—")];
-                    row.Cells[1].Style.ForeColor = stub ? C.Red : C.Fg;
-                    row.Cells[3].Style.ForeColor = C.Dim;
+                    var row = dnsGrid.Rows[dnsGrid.Rows.Add(h, ip, stub ? "заглушка" : "ок")];
+                    row.Cells[1].Style.ForeColor = stub ? C.Red : C.Green;
+                    row.Cells[2].Style.ForeColor = stub ? C.Red : C.Green;
                 }
 
-                if (!dohOn)
+                if (stubs == 0)
+                {
+                    dnsInfo.ForeColor = C.Green;
+                    dnsInfo.Text = "✓ Подмена снята: все проверенные домены "
+                                 + "резолвятся в настоящие адреса.";
+                }
+                else
                 {
                     dnsInfo.ForeColor = C.Yellow;
-                    dnsInfo.Text = "DoH выключен — Windows спрашивает провайдера напрямую.";
+                    dnsInfo.Text = "Заглушек: " + stubs + " из " + dnsTest.Length
+                                 + ". Выберите DNS-сервер и нажмите «Применить DNS».";
                 }
             };
 
             fillBefore();
+
+            btnRefreshDns.Click += (s, e) => { fillBefore(); dnsNow.Text = "сейчас: " + DnsSummary(); };
 
             btnApplyDns.Click += (s, e) =>
             {
