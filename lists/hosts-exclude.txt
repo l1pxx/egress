@@ -1,4 +1,4 @@
-# hosts-exclude.txt — домены, которые движок НЕ трогает.
+﻿# hosts-exclude.txt — домены, которые движок НЕ трогает.
 # Здесь только то, что реально работает без обхода.
 #
 # ВАЖНО: список нужно проверять заново при смене провайдера —
@@ -32,22 +32,6 @@ github.com
 githubusercontent.com
 
 # --- игры: Steam, Epic, Phasmophobia — проверено, открыты ---
-steampowered.com
-steamcommunity.com
-steamstatic.com
-steamcontent.com
-steamserver.net
-valvesoftware.com
-epicgames.com
-unrealengine.com
-riotgames.com
-leagueoflegends.com
-phasmophobia.com
-kineticgames.com
-kineticgames.co.uk
-photonengine.io
-photoncloud.com
-exitgames.com
 
 # Discord УБРАН из исключений: с 2026-12 он блокируется,
 # и его надо обрабатывать стратегией.
@@ -79,12 +63,3 @@ openx.net
 
 # --- Unity Gaming Services (Phasmophobia и другие игры на Unity) ---
 # Проверено: работают без обхода. Обработка фейками их ЛОМАЕТ.
-unity.com
-unity3d.com
-services.api.unity.com
-player-auth.services.api.unity.com
-cloud-save.services.api.unity.com
-economy.services.api.unity.com
-lobby.services.api.unity.com
-relay.services.api.unity.com
-cloud-code.services.api.unity.com

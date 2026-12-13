@@ -1,0 +1,50 @@
+# hosts-games-exclude.txt — игровые домены, которые обход ЛОМАЕТ.
+#
+# Проверено: эти сервисы работают напрямую, а обработка фейками
+# и разрезами их ломает — лобби и голос перестают работать.
+#
+# Файл попадает в 90-pass (самый высокий приоритет): такие домены
+# движок пропускает без обработки.
+
+# --- Steam: работает напрямую ---
+steampowered.com
+steamcommunity.com
+steamstatic.com
+steamcontent.com
+steamserver.net
+valvesoftware.com
+
+# --- Phasmophobia и её сеть ---
+phasmophobia.com
+kineticgames.com
+kineticgames.co.uk
+
+# --- Photon: матчи и лобби ---
+# Корень photonengine.io без A-записи, но нужен: покрывает поддомены.
+photonengine.io
+ns.photonengine.io
+photoncloud.com
+exitgames.com
+
+# --- Vivox: голос ---
+vivox.com
+
+# --- Unity Gaming Services ---
+unity.com
+unity3d.com
+services.api.unity.com
+player-auth.services.api.unity.com
+cloud-save.services.api.unity.com
+economy.services.api.unity.com
+lobby.services.api.unity.com
+relay.services.api.unity.com
+cloud-code.services.api.unity.com
+
+# --- Заглушки DNS: обход не лечит, а мешает ---
+# Проверено 13.12.2026: отдают 8.47.69.0 / 8.6.112.0 —
+# подмена на уровне сети. Нужен DoH, не TCP-обход.
+easyanticheat.net
+itch.io
+vrchat.com
+vrchat.net
+boomlings.com

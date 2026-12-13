@@ -1,31 +1,20 @@
-# hosts.txt — домены, к которым применяется десинк.
-# Формат: один домен в строке, поддомены наследуются автоматически.
-# ^host — только точное совпадение (без поддоменов).
-# Комментарии начинаются с #.
+﻿# hosts-all.txt — ОБЩИЙ список: домены, которые не попали в группы.
+#
+# ВАЖНО: здесь НЕ должно быть доменов из групп — они обрабатываются
+# своими стратегиями с более высоким приоритетом. Дубли создавали
+# путаницу: youtube.com был в трёх файлах.
+#
+# Что входит в группы (не дублировать здесь):
+#   Игры      — hosts-games.txt
+#   YouTube   — hosts-youtube.txt (+ hosts-ytimg.txt для превью)
+#   Google    — hosts-google.txt
+#   Discord   — hosts-discord.txt
+#   Аниме     — hosts-anime.txt
+#   Фильмы    — hosts-cinema.txt
+#   Торренты  — hosts-torrents.txt
+#
+# Этот файл загружается движком для отслеживания SNI:
+# домены отсюда уходят в 01-universal.
 
-# --- YouTube ---
-youtube.com
-youtu.be
-youtube-nocookie.com
-youtubeeducation.com
-youtubekids.com
-youtubeembeddedplayer.googleapis.com
-youtubei.googleapis.com
-ytimg.com
-ggpht.com
-googlevideo.com
-yt3.googleusercontent.com
-wide-youtube.l.google.com
-youtube-ui.l.google.com
-
-# --- Google (служебное, используется как фронт) ---
-google.com
-gstatic.com
-googleapis.com
-googleusercontent.com
-gvt1.com
-gvt2.com
-googletagmanager.com
-
-# --- CDN, который несут сами сервисы ---
-doubleclick.net
+# --- реклама и трекеры: НЕ обрабатывать, вынесены в исключения ---
+# (googletagmanager.com, doubleclick.net — в hosts-exclude.txt)

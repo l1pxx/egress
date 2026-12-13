@@ -1,0 +1,45 @@
+{
+  "name": "70-games",
+  "description": "Игры и лаунчеры: Roblox, Epic, Riot, EA, Ubisoft, консоли. Автоподбор: при повторах движок берёт следующий вариант.",
+  "match": "hosts",
+  "items": "hosts-games.txt",
+  "enabled": true,
+  "priority": 70,
+
+  "steps": [
+    { "action": "ipid", "mode": "zero" },
+    { "action": "fake", "sni": "www.google.com", "ttl": 8, "fooling": "ts" },
+    { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+      "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+    { "action": "drop" }
+  ],
+
+  "variants": [
+    {
+      "comment": "1. основной: фейк + разрез midsld",
+      "steps": [
+        { "action": "ipid", "mode": "zero" },
+        { "action": "fake", "sni": "www.google.com", "ttl": 8, "fooling": "ts" },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "comment": "2. без фейка: для игр фейк чаще мешает, чем помогает",
+      "steps": [
+        { "action": "ipid", "mode": "zero" },
+        { "action": "split", "at": "midsld", "to": "pos", "seq": "minus",
+          "seqovl": 568, "pattern": "patterns/tls_google.bin" },
+        { "action": "drop" }
+      ]
+    },
+    {
+      "comment": "3. минимальный разрез: лаунчеры чувствительны к вмешательству",
+      "steps": [
+        { "action": "split", "at": "sni", "to": "pos", "seq": "orig" },
+        { "action": "drop" }
+      ]
+    }
+  ]
+}

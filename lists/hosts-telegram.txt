@@ -1,17 +1,22 @@
-# hosts-telegram.txt — Telegram заблокирован целиком (проверено).
+﻿# hosts-telegram.txt — Telegram: клиент, веб, каналы.
+#
+# Проверено 13.12.2026. Поддомены наследуются автоматически.
+#
+# Убрано как несуществующее: telegram-cdn.org, telegram.dev.
+# Убрано как заглушка DNS: fragment.com (8.6.112.0).
+# ВАЖНО: Telegram блокируется по IP — TCP-обход ему не помогает,
+# но домены оставлены: если IP-блок снимут, обход уже готов.
+
 telegram.org
 t.me
 telegram.me
 telegram.dog
 telegra.ph
-telegram-cdn.org
 telesco.pe
 web.telegram.org
 tdesktop.com
 telegram.com
-telegram.dev
 contest.com
-fragment.com
 comments.app
 graph.org
 tg.org

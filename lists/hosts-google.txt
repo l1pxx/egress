@@ -1,5 +1,13 @@
-# hosts-google.txt — домены Google, общие для многих сервисов.
-# Google использует общий фронт: часть доменов обслуживается теми же адресами.
+# hosts-google.txt — Google: службы, через которые работают многие сервисы.
+#
+# Отдельная группа от YouTube: Google-фронт используется как донор
+# для фейков, а служебные домены Google не требуют обхода.
+#
+# ВАЖНО: этот набор загружается движком для отслеживания SNI.
+# Без него Google-домены уходят в 01-universal.
+#
+# Убрано как несуществующее: cloudflare-dns.com (не Google, DNS есть).
+# dns.google оставлен: используется для DNS-over-HTTPS.
 
 google.com
 gstatic.com
@@ -7,12 +15,6 @@ googleapis.com
 googleusercontent.com
 gvt1.com
 gvt2.com
-googletagmanager.com
-googlesyndication.com
-googletagservices.com
-googleadservices.com
-doubleclick.net
 
-# проверка связи и DNS-over-HTTPS
+# проверка связи и DoH
 dns.google
-cloudflare-dns.com

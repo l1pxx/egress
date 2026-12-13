@@ -1,3 +1,12 @@
+# hosts-anime.txt — аниме: онлайн-просмотр, каталоги, торренты.
+#
+# Проверено 13.12.2026. Поддомены наследуются автоматически.
+#
+# Убрано как несуществующее:
+#   anime.anidub.com, animeon.org, voiranime.com — нет A-записи.
+# Убрано как заглушка DNS (обход не лечит):
+#   jut.su, dreamerscast.com — отдают 8.6.112.0 / 8.47.69.0.
+
 anilibria.tv
 anidub.com
 tr.anidub.com
@@ -5,14 +14,9 @@ cub.red
 animego.org
 animevost.org
 animelib.org
-jut.su
-dreamerscast.com
-anime.anidub.com
 anistar.site
 anixart.tv
 shikimori.one
 myanimelist.net
 senpai.tv
 anime365.ru
-voiranime.com
-animeon.org

@@ -4327,57 +4327,61 @@ namespace Egress
          */
         static bool AlreadyRunning(bool silent, bool autoStart)
         {
-            bool created;
-
             /*
-             * ОТДЕЛЬНЫЙ объект на пробу: НЕ присваиваем в single.
-             *
-             * Раньше создавался Mutex с initiallyOwned=true прямо в single.
-             * Если замок занят чужим процессом, создаётся лишь объект
-             * синхронизации БЕЗ владения — и обёртка-.NET уничтожает его
-             * при Dispose, забирая у чужого процесса. Освобождение
-             * не принадлежащего нам мьютекса падало с исключением
-             * в финализаторе, и процесс падал через ~2 секунды:
-             * успевал мелькнуть пустой каркас окна и всё исчезало.
+             * Простая и надёжная схема: мьютекс создаётся БЕЗ владения
+             * (initiallyOwned=false) и живёт до конца процесса —
+             * владение не нужно, важен сам факт существования объекта.
+             * Как только программа завершилась, объект исчезает
+             * и следующий запуск свободен.
              */
-            using (var probe = new Mutex(true, @"Global\EGRESS-single-instance",
+            bool created;
+            using (var probe = new Mutex(false, @"Global\EGRESS-single-instance",
                                           out created))
             {
-                if (created)
+                if (!created)
                 {
-                    // владение наше; пробный объект уничтожится,
-                    // поэтому для удержания замка создаём постоянный
-                    single = new Mutex(true, @"Global\EGRESS-single-instance",
-                                       out created);
-                    return !created ? true : false;
+                    /*
+                     * Объект уже существует — значит другой экземпляр
+                     * давно захватил замок. Проверяем, жив ли он.
+                     */
+                    if (!AnotherInstanceAlive())
+                    {
+                        /*
+                         * Процесса нет: замок остался от зависшего или
+                         * убитого экземпляра. Такой замок объективно
+                         * бесхозный — просто запускаемся, не пытаясь
+                         * им управлять (управление чужим мьютексом
+                         * и было причиной падений).
+                         */
+                        return false;
+                    }
+
+                    MainForm.PassToRunning(silent || autoStart);
+                    return true;
                 }
             }
 
             /*
-             * Мьютекс занят. Если живого процесса EGRESS нет — замок
-             * остался от зависшего/убитого экземпляра. Ждём его
-             * освобождения системой и пытаемся ещё раз.
+             * Объекта не было — создаём постоянный.
+             * Мы его создали, поэтому можем им владеть и отпускать.
              */
-            if (!AnotherInstanceAlive())
+            single = new Mutex(true, @"Global\EGRESS-single-instance",
+                               out created);
+            if (!created)
             {
-                for (int i = 0; i < 20; i++)
-                {
-                    Thread.Sleep(100);
-                    single = new Mutex(true, @"Global\EGRESS-single-instance",
-                                       out created);
-                    if (created) return false;
-                    ReleaseSingle();
-                }
-
                 /*
-                 * Не помогло: объект держит кто-то невидимый для нас.
-                 * Запускаемся без защиты — лучше открыться, чем никогда.
+                 * Гонка: между пробой и созданием кто-то успел первым.
+                 * Ведём себя как при занятом замке.
                  */
+                ReleaseSingle();
+                if (AnotherInstanceAlive())
+                {
+                    MainForm.PassToRunning(silent || autoStart);
+                    return true;
+                }
                 return false;
             }
-
-            MainForm.PassToRunning(silent || autoStart);
-            return true;
+            return false;
         }
 
         /// <summary>Есть ли в системе другой живой процесс EGRESS.</summary>

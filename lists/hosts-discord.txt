@@ -1,15 +1,17 @@
-# hosts-discord.txt — Discord и голосовые сервисы.
-# С 2026-12 Discord блокируется по TCP/443 и голосу (UDP).
+# hosts-discord.txt — Discord: клиент, веб-клиент, голос.
+#
+# Проверено 13.12.2026: все домены ниже резолвятся, TCP/443 отвечает.
+# Поддомены наследуются автоматически.
+#
+# Убрано как несуществующее: discordapp.net, discord-activities.com,
+# discordpartygames.com (нет A-записи ни на одном DNS).
+# discordsays.com вынесен в исключения — под заглушкой DNS 8.6.112.0.
 
 discord.com
-gateway.discord.gg
-cdn.discordapp.com
-discordapp.com
-discordapp.net
 discord.gg
+gateway.discord.gg
+discordapp.com
+cdn.discordapp.com
 discord.media
 discordcdn.com
 discordstatus.com
-discord-activities.com
-discordsays.com
-discordpartygames.com

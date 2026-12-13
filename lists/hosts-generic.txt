@@ -1,23 +1,10 @@
-# hosts-generic.txt — домены для универсальной стратегии split-only.
+﻿# hosts-generic.txt — домены без своей группы: обрабатываются 01-universal.
 #
-# Сюда попадает то, что надо обрабатывать, но для чего нет
-# отдельной стратегии. Не включай сюда домены из hosts-exclude.txt.
+# Проверено 13.12.2026.
+# НЕ дублировать здесь домены из других списков: они обрабатываются
+# своими стратегиями с более высоким приоритетом.
+#
+# Убрано: linkedin/soundcloud (в hosts-twitter.txt),
+#         signal.org (заглушка DNS 8.6.112.0).
 
-# --- Telegram ---
-telegram.org
-t.me
-telegram.me
-telesco.pe
-tdesktop.com
-tlgrm.eu
-
-# --- LinkedIn, SoundCloud ---
-linkedin.com
-lnkd.in
-soundcloud.com
-sndcdn.com
-
-# --- прочие заблокированные ---
-protonmail.com
 proton.me
-signal.org

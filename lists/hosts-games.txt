@@ -1,0 +1,74 @@
+# hosts-games.txt — игры, лаунчеры и игровые платформы.
+#
+# Группа: ИГРЫ.
+# Проверено 13.12.2026: домены ниже резолвятся и отвечают по TCP/443.
+#
+# ВАЖНО: поддомены наследуются автоматически.
+# Достаточно roblox.com — покроется www.roblox.com, auth.roblox.com и т.д.
+#
+# Сюда попадает только то, что может требовать обхода.
+# Домены, которые и так работают и которые обход ЛОМАЕТ
+# (Photon, Vivox, Unity, Steam) вынесены в hosts-games-exclude.txt.
+
+# --- Roblox ---
+roblox.com
+rbxcdn.net
+rblx.co
+rbx.com
+arkoselabs.com
+
+# --- Epic Games / Fortnite ---
+epicgames.com
+epicgames.dev
+unrealengine.com
+fortnite.com
+
+# --- Riot Games ---
+riotgames.com
+leagueoflegends.com
+playvalorant.com
+
+# --- EA / Respawn ---
+ea.com
+origin.com
+respawn.com
+
+# --- Ubisoft ---
+ubisoft.com
+ubi.com
+uplay.com
+rainbow6.com
+
+# --- Activision / Blizzard-родственные ---
+activision.com
+callofduty.com
+
+# --- Warframe ---
+warframe.com
+digitalextremes.com
+
+# --- Прочие онлайн-игры ---
+behaviour.com
+gryphline.com
+hypergryph.com
+saber3d.com
+wwzgame.com
+bleach-bravesouls.com
+starstable.com
+
+# --- Консоли и магазины ---
+xboxlive.com
+xbox.com
+nintendo.com
+nintendo.co.jp
+
+# --- Инди и сообщества ---
+newgrounds.com
+ngfiles.com
+globed.dev
+
+# --- VRChat (CDN работает напрямую, остальное под заглушкой DNS) ---
+vrchat.community
+vrcdn.cloud
+vrcdn.live
+vrcdn.video

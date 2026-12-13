@@ -1,36 +1,36 @@
-# hosts-youtube.txt — домены YouTube целиком.
+# hosts-youtube.txt — YouTube целиком.
 #
-# ВАЖНО: googlevideo.com включён сюда намеренно.
-# Эталонная конфигурация применяет к странице и к видеопотоку
-# ОДНУ И ТУ ЖЕ стратегию (midsld + seqovl 568) — так видео работает.
-# Отдельная стратегия для видео ломает поток.
+# Проверено 13.12.2026: домены резолвятся, TCP/443 отвечает.
+# Поддомены наследуются автоматически.
+#
+# ВАЖНО: googlevideo.com здесь намеренно. Эталонная конфигурация
+# применяет к странице и к видеопотоку ОДНУ стратегию
+# (midsld + seqovl 568) — так видео работает.
+#
+# Убрано как несуществующее: c.youtube.com (нет A-записи).
+# Превью и миниатюры — в hosts-ytimg.txt (без автоподбора).
 
+# --- страницы и приложение ---
 youtube.com
 youtu.be
 youtube-nocookie.com
 youtubeeducation.com
 youtubekids.com
-youtubeembeddedplayer.googleapis.com
+
+# --- API плеера ---
 youtubei.googleapis.com
+youtubeembeddedplayer.googleapis.com
 
-# Превью и миниатюры вынесены в hosts-ytimg.txt:
-# у них отдельная стратегия 11-youtube-images без автоподбора,
-# потому что картинки не повторяются и кэшируются.
-
-# служебные, через которые отдаётся страница и плеер
+# --- служебные ---
 wide-youtube.l.google.com
 youtube-ui.l.google.com
 yt-video-upload.l.google.com
 ytimg.l.google.com
 
-# --- видеосерверы (googlevideo) ---
-# Включать в ту же группу, что и страницы — проверено.
+# --- видеосерверы ---
 googlevideo.com
-c.youtube.com
-jnn-pa.googleapis.com
+redirector.googlevideo.com
 
 # --- скрипты плеера ---
-# Без gstatic.com плеер не грузит основной скрипт, и страница
-# YouTube остаётся полупустой. Раньше он уходил в 01-universal.
+# Без gstatic.com плеер не грузит основной скрипт.
 gstatic.com
-www.gstatic.com
