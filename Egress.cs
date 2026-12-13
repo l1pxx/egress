@@ -2303,6 +2303,143 @@ namespace Egress
     // ══════════════════════════════════════════════════════════
     //  Поле ввода в стиле приложения
     // ══════════════════════════════════════════════════════════
+    /// <summary>
+    /// Выпадающий список в оформлении EGRESS.
+    ///
+    /// Обычный ComboBox рисует Windows: светлая рамка, белый
+    /// выпадающий список, серый треугольник. На тёмном фоне это
+    /// выглядело чужеродно. Здесь всё рисуется вручную:
+    /// тёмный фон, тонкая рамка, свой треугольник, а выпадающая
+    /// часть — через DrawItem.
+    /// </summary>
+    class DarkCombo : ComboBox
+    {
+        public DarkCombo()
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList;
+            DrawMode = DrawMode.OwnerDrawFixed;
+            ItemHeight = 22;
+            FlatStyle = FlatStyle.Flat;
+            BackColor = C.Bg3;
+            ForeColor = C.Fg;
+            Font = new Font("Segoe UI", 9f);
+            SetStyle(ControlStyles.UserPaint |
+                     ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            // фон
+            using (var b = new SolidBrush(C.Bg3))
+                g.FillRectangle(b, ClientRectangle);
+
+            // рамка
+            using (var p = new Pen(C.Line, 1f))
+                g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
+
+            // текст
+            string text = SelectedIndex >= 0 ? Items[SelectedIndex].ToString() : "";
+            using (var b = new SolidBrush(ForeColor))
+            using (var sf = new StringFormat())
+            {
+                sf.LineAlignment = StringAlignment.Center;
+                sf.Trimming = StringTrimming.EllipsisCharacter;
+                g.DrawString(text, Font, b,
+                    new RectangleF(8, 0, Width - 34, Height), sf);
+            }
+
+            // треугольник
+            int cx = Width - 16, cy = Height / 2;
+            using (var b = new SolidBrush(C.Dim))
+                g.FillPolygon(b, new[]
+                {
+                    new Point(cx - 4, cy - 2),
+                    new Point(cx + 4, cy - 2),
+                    new Point(cx, cy + 3)
+                });
+        }
+
+        protected override void OnDrawItem(DrawItemEventArgs e)
+        {
+            if (e.Index < 0) return;
+            var g = e.Graphics;
+
+            bool sel = (e.State & DrawItemState.Selected) != 0;
+            using (var b = new SolidBrush(sel ? C.Bg4 : C.Bg3))
+                g.FillRectangle(b, e.Bounds);
+
+            using (var b = new SolidBrush(sel ? C.Fg : C.Fg))
+            using (var sf = new StringFormat())
+            {
+                sf.LineAlignment = StringAlignment.Center;
+                sf.Trimming = StringTrimming.EllipsisCharacter;
+                g.DrawString(Items[e.Index].ToString(), Font, b,
+                    new RectangleF(e.Bounds.X + 6, e.Bounds.Y,
+                                   e.Bounds.Width - 10, e.Bounds.Height), sf);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Флажок в оформлении EGRESS: свой квадрат с галочкой
+    /// вместо системного светлого.
+    /// </summary>
+    class DarkCheck : CheckBox
+    {
+        public DarkCheck()
+        {
+            SetStyle(ControlStyles.UserPaint |
+                     ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer, true);
+            ForeColor = C.Fg;
+            Font = new Font("Segoe UI", 9f);
+            AutoSize = false;
+            Height = 22;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            int box = 14;
+            int by = (Height - box) / 2;
+            var rc = new Rectangle(1, by, box, box);
+
+            // рамка квадрата
+            using (var b = new SolidBrush(Checked ? C.Red : C.Bg3))
+                g.FillRectangle(b, rc);
+            using (var p = new Pen(Checked ? C.Red : C.Line, 1f))
+                g.DrawRectangle(p, rc);
+
+            // галочка
+            if (Checked)
+            {
+                using (var p = new Pen(Color.White, 1.8f))
+                {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
+                    g.DrawLines(p, new[]
+                    {
+                        new Point(rc.X + 3, rc.Y + 7),
+                        new Point(rc.X + 6, rc.Y + 10),
+                        new Point(rc.X + 11, rc.Y + 3)
+                    });
+                }
+            }
+
+            // текст
+            using (var b = new SolidBrush(Enabled ? ForeColor : C.Dim))
+                g.DrawString(Text, Font, b,
+                    new PointF(rc.Right + 7, (Height - Font.Height) / 2f + 1));
+        }
+    }
+
     class DarkBox : Control
     {
         public string Value = "";
@@ -2836,11 +2973,12 @@ namespace Egress
 
         ComboBox MakeCombo(string[] items)
         {
-            var c = new ComboBox();
-            c.DropDownStyle = ComboBoxStyle.DropDownList;
-            c.BackColor = C.Bg3;
-            c.ForeColor = C.Fg;
-            c.FlatStyle = FlatStyle.Flat;
+            /*
+             * Стандартный ComboBox рисует Windows: светлая рамка,
+             * белый список, серый треугольник — выбивается из
+             * тёмного интерфейса. DarkCombo рисует всё сам.
+             */
+            var c = new DarkCombo();
             c.Width = 240;
             c.Items.AddRange(items);
             c.SelectedIndex = 0;
@@ -2849,11 +2987,11 @@ namespace Egress
 
         CheckBox MakeCheck(string text)
         {
-            var c = new CheckBox();
+            var c = new DarkCheck();
             c.Text = text;
-            c.ForeColor = C.Fg;
-            c.AutoSize = true;
-            c.FlatStyle = FlatStyle.Flat;
+            c.Width = 240;
+
+
             return c;
         }
 
@@ -2928,11 +3066,11 @@ namespace Egress
 
             // ── Автозапуск ──
             AddTitle("АВТОЗАПУСК", ref y);
-            var chk = new CheckBox();
+            var chk = new DarkCheck();
             chk.Text = "запускать при входе в Windows";
-            chk.ForeColor = C.Fg;
-            chk.AutoSize = true;
-            chk.FlatStyle = FlatStyle.Flat;
+            chk.Width = 240;
+
+
             chk.Location = new Point(0, y);
             chk.Checked = TaskExists();
             flow.Controls.Add(chk);
@@ -6585,11 +6723,11 @@ namespace Egress
             // галочки приёмов
             Func<string, CheckBox> mkChk = (text) =>
             {
-                var c = new CheckBox();
+                  var c = new DarkCheck();
                 c.Text = text;
-                c.ForeColor = C.Fg;
-                c.AutoSize = true;
-                c.FlatStyle = FlatStyle.Flat;
+                  c.Width = 260;
+
+
                 flow.Controls.Add(c);
                 return c;
             };
