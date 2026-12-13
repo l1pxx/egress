@@ -335,6 +335,132 @@ namespace Egress
         // ──────────────────────────────────────────────────
         //  Заголовок
         // ──────────────────────────────────────────────────
+        /*
+         * Ресайз окна без системной рамки.
+         *
+         * У окна с FormBorderStyle.None нет рамки, за которую тянет
+         * мышь. Вешаем на все окна с такой формой обработчик
+         * WM_NCHITTEST через Application.AddMessageFilter — он видит
+         * сообщения до окна и может подменить результат на код грани.
+         * Тогда Windows сама делает ресайз, как в обычных окнах.
+         */
+        static readonly System.Collections.Generic.List<Form>
+            edgeResizeForms = new System.Collections.Generic.List<Form>();
+
+        static bool edgeFilterInstalled = false;
+
+        static void ApplyEdgeResize(Form form)
+        {
+            try
+            {
+
+                if (!edgeResizeForms.Contains(form))
+                    edgeResizeForms.Add(form);
+
+                form.FormClosed += (s, e) => { edgeResizeForms.Remove(form); };
+
+                if (!edgeFilterInstalled)
+                {
+                    Application.AddMessageFilter(new EdgeResizeFilter());
+                    edgeFilterInstalled = true;
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>Подменяет WM_NCHITTEST у окон из edgeResizeForms.</summary>
+        class EdgeResizeFilter : IMessageFilter
+        {
+            const int WM_NCHITTEST = 0x0084;
+
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (m.Msg != WM_NCHITTEST) return false;
+
+                try
+                {
+                    Form target = null;
+                    foreach (var f in edgeResizeForms)
+                    {
+                        if (f == null || f.IsDisposed) continue;
+                        if (f.Handle == m.HWnd) { target = f; break; }
+                    }
+                    if (target == null) return false;
+
+                    // координаты в клиентские
+                    int sx = m.LParam.ToInt32() & 0xFFFF;
+                    int sy = (m.LParam.ToInt32() >> 16) & 0xFFFF;
+                    var screen = new Point(sx, sy);
+                    Point p = target.PointToClient(screen);
+
+                    // если не в клиентской области — не мешаем
+                    if (p.X < 0 || p.Y < 0 ||
+                        p.X > target.ClientSize.Width || p.Y > target.ClientSize.Height)
+                        return false;
+
+                    const int g = 6;
+                    bool left = p.X <= g;
+                    bool right = p.X >= target.ClientSize.Width - g;
+                    bool top = p.Y <= g;
+                    bool bottom = p.Y >= target.ClientSize.Height - g;
+
+                    int hit = 0;
+                    if (left && top) hit = 13;          // HTTOPLEFT
+                    else if (right && top) hit = 14;    // HTTOPRIGHT
+                    else if (left && bottom) hit = 16;  // HTBOTTOMLEFT
+                    else if (right && bottom) hit = 17; // HTBOTTOMRIGHT
+                    else if (left) hit = 10;            // HTLEFT
+                    else if (right) hit = 11;           // HTRIGHT
+                    else if (top) hit = 12;             // HTTOP
+                    else if (bottom) hit = 15;          // HTBOTTOM
+
+                    if (hit != 0)
+                    {
+                        m.Result = (IntPtr)hit;
+                        return true;
+                    }
+                }
+                catch { }
+                return false;
+            }
+        }
+
+        /// <summary>Перетаскивание окна логов за свою шапку.</summary>
+        void DragLog(object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (logForm == null || logForm.IsDisposed) return;
+            ReleaseCapture();
+            SendMessage(logForm.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+        }
+
+        /// <summary>Перетаскивание окна настроек за свою шапку.</summary>
+        void DragSettings(object sender, MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                ReleaseCapture();
+                SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+            }
+        }
+
+        /// <summary>Кнопка для своей шапки окна логов (стиль как у главного).</summary>
+        Button LogTitleButton(string text)
+        {
+            var b = new Button();
+            b.Text = text;
+            b.Size = new Size(32, 32);
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderSize = 0;
+            b.BackColor = C.Bg2;
+            b.ForeColor = C.Dim;
+            b.Font = new Font("Segoe UI", 11f);
+            b.Cursor = Cursors.Hand;
+            b.TabStop = false;
+            b.MouseEnter += (s, e) => { b.ForeColor = C.Fg; b.BackColor = C.Bg3; };
+            b.MouseLeave += (s, e) => { b.ForeColor = C.Dim; b.BackColor = C.Bg2; };
+            return b;
+        }
         void BuildTitleBar()
         {
             titleBar = new Panel();
@@ -1321,6 +1447,70 @@ namespace Egress
             logForm.Font = new Font("Segoe UI", 9f);
             logForm.Icon = this.Icon;
 
+            /*
+             * Своя тёмная шапка — как у главного окна и настроек.
+             * Системный белый заголовок выбивался из оформления.
+             */
+            logForm.FormBorderStyle = FormBorderStyle.None;
+            var lf = logForm;
+
+            var titleBar2 = new Panel();
+            titleBar2.Dock = DockStyle.Top;
+            titleBar2.Height = 40;
+            titleBar2.BackColor = C.Bg2;
+            titleBar2.Paint += (s, e) =>
+            {
+                using (var pen = new Pen(C.Line))
+                    e.Graphics.DrawLine(pen, 0, 39, titleBar2.Width, 39);
+            };
+            titleBar2.MouseDown += DragLog;
+
+            var logo2 = new Label();
+            logo2.Text = "E";
+            logo2.Font = new Font("Segoe UI", 12f, FontStyle.Bold);
+            logo2.ForeColor = Color.White;
+            logo2.BackColor = C.Red;
+            logo2.TextAlign = ContentAlignment.MiddleCenter;
+            logo2.Size = new Size(26, 26);
+            logo2.Location = new Point(12, 7);
+            logo2.MouseDown += DragLog;
+            titleBar2.Controls.Add(logo2);
+
+            var titleLbl = new Label();
+            titleLbl.Text = "EGRESS — Логи";
+            titleLbl.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            titleLbl.ForeColor = C.Fg;
+            titleLbl.AutoSize = true;
+            titleLbl.Location = new Point(46, 12);
+            titleLbl.MouseDown += DragLog;
+            titleBar2.Controls.Add(titleLbl);
+
+            var lcMin = LogTitleButton("—");
+            lcMin.Click += (s, e) => lf.WindowState = FormWindowState.Minimized;
+            var lcMax = LogTitleButton("□");
+            lcMax.Click += (s, e) =>
+            {
+                lf.WindowState = lf.WindowState == FormWindowState.Maximized
+                    ? FormWindowState.Normal : FormWindowState.Maximized;
+            };
+            var lcClose = LogTitleButton("✕");
+            lcClose.Click += (s, e) => lf.Close();
+            titleBar2.Controls.Add(lcClose);
+            titleBar2.Controls.Add(lcMax);
+            titleBar2.Controls.Add(lcMin);
+
+            titleBar2.Resize += (s, e) =>
+            {
+                int right = titleBar2.Width - 8;
+                foreach (Control c in new Control[] { lcClose, lcMax, lcMin })
+                {
+                    c.Location = new Point(right - 32, 4);
+                    right -= 34;
+                }
+            };
+            lcClose.Location = new Point(titleBar2.Width - 40, 4);
+            logForm.Controls.Add(titleBar2);
+
             // ── панель кнопок сверху ──
             var bar = new Panel();
             bar.Dock = DockStyle.Top;
@@ -1416,6 +1606,12 @@ namespace Egress
             bar.Resize += (s, e) => placeButtons();
             logForm.Shown += (s, e) => placeButtons();
             placeButtons();
+
+            /*
+             * Без системной рамки окно нельзя растянуть мышью.
+             * Ловим WM_NCHITTEST на уровне формы логов.
+             */
+            ApplyEdgeResize(logForm);
 
             // ── поле лога ──
             logBox = new RichTextBox();
@@ -2308,15 +2504,6 @@ namespace Egress
 
         const int WM_NCLBUTTONDOWN = 0xA1;
         const int HTCAPTION = 0x2;
-
-        void DragSettings(object sender, MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Left)
-            {
-                ReleaseCapture();
-                SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
-            }
-        }
 
         void BuildSettingsTitleBar()
         {
