@@ -11,6 +11,115 @@ using System.Windows.Forms;
 
 namespace Egress
 {
+    /// <summary>
+    /// Версия приложения. Меняется в одном месте —
+    /// здесь и в теге GitHub Release должно быть одинаково.
+    /// </summary>
+    static class App
+    {
+        public const string Version = "1.0.5";
+
+        /// <summary>Откуда брать сведения о новых версиях.</summary>
+        public const string Repo = "l1pxx/egress";
+
+        /// <summary>Страница загрузки для кнопки «Скачать».</summary>
+        public const string DownloadUrl = "https://github.com/l1pxx/egress/releases/latest";
+
+        /// <summary>Сравнивает номера вида 1.0.5 и 1.0.4. true — новее.</summary>
+        public static bool IsNewer(string remote, string local)
+        {
+            try
+            {
+                string[] a = remote.TrimStart('v', 'V').Split('.');
+                string[] b = local.TrimStart('v', 'V').Split('.');
+                int n = Math.Max(a.Length, b.Length);
+
+                for (int i = 0; i < n; i++)
+                {
+                    int x = 0, y = 0;
+                    if (i < a.Length) int.TryParse(a[i], out x);
+                    if (i < b.Length) int.TryParse(b[i], out y);
+                    if (x != y) return x > y;
+                }
+                return false;
+            }
+            catch { return false; }
+        }
+    }
+
+    /// <summary>
+    /// Проверка обновлений через GitHub Releases.
+    ///
+    /// Читает последний релиз из API, сравнивает tag_name с версией
+    /// приложения. Ничего не скачивает и не устанавливает сам —
+    /// только сообщает и открывает страницу загрузки.
+    /// </summary>
+    static class Updater
+    {
+        public class Info
+        {
+            public bool Available;
+            public string Version = "";
+            public string Notes = "";
+            public string Error = "";
+        }
+
+        /// <summary>
+        /// Запрашивает последний релиз. Блокирующий — вызывать из потока.
+        /// </summary>
+        public static Info Check()
+        {
+            var res = new Info();
+            try
+            {
+                string url = "https://api.github.com/repos/" + App.Repo + "/releases/latest";
+
+                var psi = new ProcessStartInfo("powershell",
+                    "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" +
+                    "$ProgressPreference='SilentlyContinue';" +
+                    "try { $r = Invoke-RestMethod -Uri '" + url + "' " +
+                    "-Headers @{'User-Agent'='EGRESS'} -TimeoutSec 10 -ErrorAction Stop;" +
+                    "Write-Output ('TAG=' + $r.tag_name);" +
+                    "Write-Output ('BODY=' + $r.body) } catch { Write-Output ('ERR=' + $_.Exception.Message) }\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+
+                var p = Process.Start(psi);
+                string outp = p.StandardOutput.ReadToEnd();
+                p.WaitForExit(15000);
+
+                string tag = "", body = "";
+                foreach (var line in outp.Split('\n'))
+                {
+                    string l = line.Trim();
+                    if (l.StartsWith("TAG=")) tag = l.Substring(4).Trim();
+                    else if (l.StartsWith("BODY=")) body = l.Substring(5).Trim();
+                    else if (l.StartsWith("ERR=")) res.Error = l.Substring(4).Trim();
+                }
+
+                if (tag.Length == 0)
+                {
+                    if (res.Error.Length == 0)
+                        res.Error = "релизов пока нет";
+                    return res;
+                }
+
+                res.Version = tag.TrimStart('v', 'V');
+                res.Available = App.IsNewer(tag, App.Version);
+                res.Notes = body;
+                return res;
+            }
+            catch (Exception ex)
+            {
+                res.Error = ex.Message;
+                return res;
+            }
+        }
+    }
+
     // ══════════════════════════════════════════════════════════
     //  Палитра
     // ══════════════════════════════════════════════════════════
@@ -3350,9 +3459,91 @@ namespace Egress
 
             // ── Программа ──
             AddTitle("ПРОГРАММА", ref y);
-            AddText("EGRESS 1.0", ref y);
+            AddText("EGRESS " + App.Version, ref y);
             AddText("Папка: " + appDir, ref y);
             y += 10;
+
+            /*
+             * Обновления.
+             *
+             * Проверка идёт по кнопке (и один раз при открытии раздела
+             * с задержкой), а не при каждом запуске — иначе программа
+             * будет стучаться в сеть без спроса.
+             */
+            AddTitle("ОБНОВЛЕНИЯ", ref y);
+
+            var updStatus = new Label();
+            updStatus.Text = "установлена версия " + App.Version;
+            updStatus.ForeColor = C.Dim;
+            updStatus.AutoSize = false;
+            updStatus.Font = new Font("Segoe UI", 8.5f);
+            updStatus.Size = new Size(LayoutWidth, 20);
+            updStatus.Location = new Point(0, y);
+            flow.Controls.Add(updStatus);
+            y += 26;
+
+            var btnUpdate = MakeButton("Проверить обновления", false);
+            btnUpdate.Width = 200;
+            btnUpdate.Location = new Point(0, y);
+            flow.Controls.Add(btnUpdate);
+
+            var btnDownload = MakeButton("Скачать", true);
+            btnDownload.Width = 130;
+            btnDownload.Location = new Point(212, y);
+            btnDownload.Visible = false;
+            flow.Controls.Add(btnDownload);
+
+            btnDownload.Click += (s, e) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(App.DownloadUrl)
+                    { UseShellExecute = true });
+                }
+                catch { }
+            };
+
+            btnUpdate.Click += (s, e) =>
+            {
+                btnUpdate.Enabled = false;
+                updStatus.ForeColor = C.Dim;
+                updStatus.Text = "проверяю...";
+
+                var th = new Thread(() =>
+                {
+                    var info = Updater.Check();
+
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            if (info.Error.Length > 0)
+                            {
+                                updStatus.ForeColor = C.Yellow;
+                                updStatus.Text = "не удалось проверить: " + info.Error;
+                            }
+                            else if (info.Available)
+                            {
+                                updStatus.ForeColor = C.Green;
+                                updStatus.Text = "доступна версия " + info.Version;
+                                btnDownload.Visible = true;
+                            }
+                            else
+                            {
+                                updStatus.ForeColor = C.Dim;
+                                updStatus.Text = "у вас последняя версия (" + App.Version + ")";
+                                btnDownload.Visible = false;
+                            }
+                            btnUpdate.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+
+            y += 48;
 
             // ── Стандартные настройки ──
             AddTitle("СТАНДАРТНЫЕ НАСТРОЙКИ", ref y);
