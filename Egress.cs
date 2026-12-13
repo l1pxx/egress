@@ -2658,13 +2658,40 @@ namespace Egress
                     {
                         BeginInvoke(new Action(() =>
                         {
-                            bool bad = result.StartsWith("✗") ||
+                            bool refused = result.StartsWith("✗");
+                            bool bad = refused ||
                                        result.Contains("ошибка") ||
                                        result.Contains("возвращены");
-                            dnsInfo.ForeColor = bad ? C.Red : C.Green;
-                            dnsInfo.Text = result;
+
+                            /*
+                             * ПОРЯДОК ВАЖЕН: fillBefore() пишет своё
+                             * сообщение в dnsInfo («подмена снята» /
+                             * «заглушек N»). Если вызвать его ПОСЛЕ
+                             * вывода результата, отказ затирается,
+                             * и пользователь видит «всё хорошо»,
+                             * хотя сервер не применён. Поэтому сначала
+                             * перечитываем таблицу, потом пишем итог.
+                             */
                             dnsNow.Text = "сейчас: " + DnsSummary();
                             fillBefore();
+
+                            // итог применения — поверх сообщения fillBefore
+                            if (refused)
+                            {
+                                dnsInfo.ForeColor = C.Red;
+                                dnsInfo.Text = result;
+                            }
+                            else if (bad)
+                            {
+                                dnsInfo.ForeColor = C.Red;
+                                dnsInfo.Text = result;
+                            }
+                            else
+                            {
+                                dnsInfo.ForeColor = C.Green;
+                                dnsInfo.Text = result;
+                            }
+
                             btnApplyDns.Enabled = true;
                         }));
                     }
