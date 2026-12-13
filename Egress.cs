@@ -3785,6 +3785,32 @@ namespace Egress
             AddText("Файлы в папке lists. Нажмите ✎ для редактирования", ref y);
             y += 6;
 
+            /*
+             * Поиск домена по всем спискам: в каком файле он лежит.
+             * Нужен, чтобы не открывать 20 файлов и не искать вручную.
+             * Учитывает поддомены: запрос rbxcdn найдёт rbxcdn.net.
+             */
+            var findBox = new NiceBox(false);
+            findBox.Size = new Size(Math.Min(LayoutWidth - 130, 340), 34);
+            findBox.Location = new Point(0, y);
+            flow.Controls.Add(findBox);
+
+            var findBtn = MakeButton("Найти", true);
+            findBtn.Size = new Size(110, 34);
+            findBtn.Location = new Point(findBox.Right + 10, y);
+            flow.Controls.Add(findBtn);
+            y += 42;
+
+            var findResult = new Label();
+            findResult.Text = "";
+            findResult.ForeColor = C.Dim;
+            findResult.AutoSize = false;
+            findResult.Size = new Size(LayoutWidth, 40);
+            findResult.Location = new Point(0, y);
+            findResult.Font = new Font("Segoe UI", 8.5f);
+            flow.Controls.Add(findResult);
+            y += 44;
+
             var grid = MakeGrid();
             grid.Columns.Clear();
             grid.Columns.Add("file", "ФАЙЛ");
@@ -3835,6 +3861,86 @@ namespace Egress
                     grid.Rows.Add(Path.GetFileName(f), n, "✎");
                 }
             }
+
+            /*
+             * Поиск по файлам. Находит и точное совпадение, и поддомены:
+             * запрос «rbxcdn» покажет файл, где есть rbxcdn.net,
+             * запрос «www.youtube.com» — файл с youtube.com.
+             */
+            Action doFind = () =>
+            {
+                string q = findBox.Text.Trim().ToLower();
+                if (q.Length == 0)
+                {
+                    findResult.Text = "";
+                    return;
+                }
+
+                var hits = new List<string>();
+                var listsDir = Path.Combine(appDir, "lists");
+                if (Directory.Exists(listsDir))
+                {
+                    foreach (var f in Directory.GetFiles(listsDir, "*.txt"))
+                    {
+                        try
+                        {
+                            foreach (var l in File.ReadAllLines(f))
+                            {
+                                string d = l.Trim();
+                                if (d.Length == 0 || d.StartsWith("#")) continue;
+                                d = d.ToLower();
+
+                                /*
+                                 * Три вида совпадения:
+                                 *   1) точное:           youtube.com     -> youtube.com
+                                 *   2) запрос — поддомен: www.youtube.com -> youtube.com
+                                 *   3) запрос — часть:    rbxcdn          -> rbxcdn.net
+                                 */
+                                bool match = d == q ||
+                                             d.EndsWith("." + q) ||
+                                             q.EndsWith("." + d) ||
+                                             d.Contains(q);
+
+                                if (match)
+                                {
+                                    string file = Path.GetFileName(f);
+                                    if (!hits.Contains(file))
+                                        hits.Add(file);
+                                    break;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+
+                if (hits.Count == 0)
+                {
+                    findResult.Text = "«" + q + "» — не найден ни в одном списке";
+                    findResult.ForeColor = C.Yellow;
+                }
+                else
+                {
+                    findResult.Text = "«" + q + "» — " + string.Join(",  ", hits.ToArray());
+                    findResult.ForeColor = C.Green;
+
+                    // подсвечиваем строки таблицы с найденными файлами
+                    foreach (DataGridViewRow row in grid.Rows)
+                    {
+                        string file = row.Cells[0].Value as string;
+                        bool hit = file != null && hits.Contains(file);
+                        row.DefaultCellStyle.BackColor = hit
+                            ? Color.FromArgb(32, 48, 38)
+                            : C.Bg2;
+                    }
+                }
+            };
+
+            findBtn.Click += (s, e) => doFind();
+            findBox.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; doFind(); }
+            };
         }
 
         /// <summary>Открывает файл в редакторе Windows (Блокнот по умолчанию).</summary>
