@@ -1,12 +1,3 @@
-# hosts-discord.txt — Discord: клиент, веб-клиент, голос.
-#
-# Проверено 13.12.2026: все домены ниже резолвятся, TCP/443 отвечает.
-# Поддомены наследуются автоматически.
-#
-# Убрано как несуществующее: discordapp.net, discord-activities.com,
-# discordpartygames.com (нет A-записи ни на одном DNS).
-# discordsays.com вынесен в исключения — под заглушкой DNS 8.6.112.0.
-
 discord.com
 discord.gg
 gateway.discord.gg

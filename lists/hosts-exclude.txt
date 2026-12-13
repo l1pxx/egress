@@ -1,13 +1,5 @@
-﻿# hosts-exclude.txt — домены, которые движок НЕ трогает.
-# Здесь только то, что реально работает без обхода.
-#
-# ВАЖНО: список нужно проверять заново при смене провайдера —
-
-# --- локальное ---
 ^localhost
 ^127.0.0.1
-
-# --- российские сервисы ---
 yandex.ru
 yandex.com
 ya.ru
@@ -19,8 +11,6 @@ wildberries.ru
 sberbank.ru
 tinkoff.ru
 gosuslugi.ru
-
-# --- OpenAI, Twitch, Reddit, GitHub: проверено — открыты ---
 openai.com
 chatgpt.com
 twitch.tv
@@ -30,16 +20,6 @@ reddit.com
 redd.it
 github.com
 githubusercontent.com
-
-# --- игры: Steam, Epic, Phasmophobia — проверено, открыты ---
-
-# Discord УБРАН из исключений: с 2026-12 он блокируется,
-# и его надо обрабатывать стратегией.
-
-# --- реклама и трекеры ---
-# Реклама не блокируется DPI — обходить её незачем.
-# Раньше googleads.g.doubleclick.net попадал в 01-universal и
-# обрабатывался фейками впустую (6 соединений за минуту).
 doubleclick.net
 googleadservices.com
 googlesyndication.com
@@ -60,6 +40,3 @@ adnxs.com
 rubiconproject.com
 pubmatic.com
 openx.net
-
-# --- Unity Gaming Services (Phasmophobia и другие игры на Unity) ---
-# Проверено: работают без обхода. Обработка фейками их ЛОМАЕТ.

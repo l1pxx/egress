@@ -1,36 +1,14 @@
-# hosts-youtube.txt — YouTube целиком.
-#
-# Проверено 13.12.2026: домены резолвятся, TCP/443 отвечает.
-# Поддомены наследуются автоматически.
-#
-# ВАЖНО: googlevideo.com здесь намеренно. Эталонная конфигурация
-# применяет к странице и к видеопотоку ОДНУ стратегию
-# (midsld + seqovl 568) — так видео работает.
-#
-# Убрано как несуществующее: c.youtube.com (нет A-записи).
-# Превью и миниатюры — в hosts-ytimg.txt (без автоподбора).
-
-# --- страницы и приложение ---
 youtube.com
 youtu.be
 youtube-nocookie.com
 youtubeeducation.com
 youtubekids.com
-
-# --- API плеера ---
 youtubei.googleapis.com
 youtubeembeddedplayer.googleapis.com
-
-# --- служебные ---
 wide-youtube.l.google.com
 youtube-ui.l.google.com
 yt-video-upload.l.google.com
 ytimg.l.google.com
-
-# --- видеосерверы ---
 googlevideo.com
 redirector.googlevideo.com
-
-# --- скрипты плеера ---
-# Без gstatic.com плеер не грузит основной скрипт.
 gstatic.com
