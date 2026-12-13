@@ -484,8 +484,9 @@ namespace Egress
             l.Font = new Font("Segoe UI", 8f);
             l.ForeColor = C.Dim;
             l.AutoSize = false;
-            l.Size = new Size(80, 44);
-            l.TextAlign = ContentAlignment.MiddleCenter;
+            l.Size = new Size(80, 52);
+            l.TextAlign = ContentAlignment.BottomCenter;
+            l.Padding = new Padding(0, 0, 0, 8);
             l.BackColor = Color.Transparent;
             return l;
         }
@@ -512,7 +513,7 @@ namespace Egress
             {
                 int margin = 18;
                 int pw = content.Width - margin * 2;
-                int ph = 66;
+                int ph = 72;
 
                 statsPanel.Size = new Size(pw, ph);
                 statsPanel.Location = new Point(margin,
@@ -529,11 +530,12 @@ namespace Egress
             if (statsPanel == null || lblYoutube == null) return;
 
             /*
-             * Три сервиса + место под надпись «Обновить».
-             * Надпись висит в правом верхнем углу, поэтому у столбцов
-             * верх панели немного свободнее.
+             * Три сервиса делят панель поровну. Отступ справа раньше
+             * приходился на колонку «Обновить», но она рисуется
+             * сверху и место не занимает — из-за этого весь блок
+             * съезжал влево, а разделители не совпадали с колонками.
              */
-            int w = (statsPanel.Width - 70) / 3;
+            int w = statsPanel.Width / 3;
             int h = statsPanel.Height;
 
             lblYoutube.Size = new Size(w, h);
@@ -544,8 +546,9 @@ namespace Egress
             lblDiscord.Location = new Point(w, 0);
             lblVoice.Location = new Point(w * 2, 0);
 
+            // надпись прижимаем к правому краю с небольшим отступом
             if (lblRefresh != null)
-                lblRefresh.Location = new Point(statsPanel.Width - 72, 5);
+                lblRefresh.Location = new Point(statsPanel.Width - 68, 4);
         }
 
         // ──────────────────────────────────────────────────
