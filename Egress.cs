@@ -667,6 +667,22 @@ namespace Egress
                 engine.EnableRaisingEvents = true;
                 engine.Exited += (s, e) => BeginInvoke(new Action(OnEngineDied));
                 engine.Start();
+
+                /*
+                 * Привязываем движок к Job Object.
+                 *
+                 * Зачем: если EGRESS упадёт (или его снимут через
+                 * диспетчер задач), процесс egrsplitcore.exe иначе
+                 * останется висеть с открытым WinDivert — драйвер
+                 * занят, и следующий запуск не может его открыть.
+                 * Получается «обход не включается, перезагрузите ПК».
+                 *
+                 * С Job Object с флагом KILL_ON_JOB_CLOSE Windows
+                 * сама убивает движок, когда закрывается наш процесс
+                 * или его описатель. Идея из zapret2 (job_object.rs).
+                 */
+                try { JobObject.Assign(engine); } catch { }
+
                 engine.BeginOutputReadLine();
                 engine.BeginErrorReadLine();
 
@@ -866,6 +882,45 @@ namespace Egress
                 }
                 catch { }
             }
+        }
+
+        /*
+         * Журнал на диске с ограничением размера.
+         *
+         * Раньше app.log рос без предела: подбор стратегий пишет туда
+         * на каждом запуске, и файл незаметно доходил до десятков
+         * мегабайт. Идея из zapret2 (микро-батчинг + cap): держим
+         * файл не больше 1 МБ и одну резервную копию.
+         */
+        const long MaxLogBytes = 1024 * 1024;      // 1 МБ на файл
+
+        void FileLog(string message)
+        {
+            try
+            {
+                string dir = Path.Combine(appDir, "logs");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+                string path = Path.Combine(dir, "app.log");
+                string old = Path.Combine(dir, "app.old.log");
+
+                // файл перерос предел — сдвигаем (старая копия стирается)
+                try
+                {
+                    var fi = new FileInfo(path);
+                    if (fi.Exists && fi.Length > MaxLogBytes)
+                    {
+                        if (File.Exists(old)) File.Delete(old);
+                        File.Move(path, old);
+                    }
+                }
+                catch { }
+
+                File.AppendAllText(path,
+                    DateTime.Now.ToString("HH:mm:ss") + "  " + message + Environment.NewLine,
+                    Encoding.UTF8);
+            }
+            catch { }
         }
 
         void AppendLog(string line)
@@ -3859,6 +3914,53 @@ namespace Egress
                        : "Не хватает файлов драйвера рядом с egrsplitcore.exe"
             });
 
+            /*
+             * 2c. Путь драйвера в реестре.
+             *
+             * Приём из zapret2 (windivert_common.rs): служба может
+             * числиться RUNNING, но указывать на файл, которого уже
+             * нет — например папку перенесли. Тогда драйвер работает
+             * со старым экземпляром, а новый движок не может открыть
+             * WinDivert. Сверяем ImagePath службы с реальным файлом.
+             */
+            string wdPathStatus = "не проверено";
+            bool wdPathOk = true;
+            try
+            {
+                string img = ReadServiceImagePath("WinDivert");
+                if (img.Length == 0)
+                {
+                    wdPathStatus = "служба не зарегистрирована (норма)";
+                }
+                else
+                {
+                    /*
+                     * Windows пишет путь в форме \??\C:\... —
+                     * префикс \??\ (или \DosDevices\) надо убрать,
+                     * иначе File.Exists всегда даёт false.
+                     */
+                    string real = img.Trim('"', ' ');
+                    if (real.StartsWith(@"\??\")) real = real.Substring(4);
+                    else if (real.StartsWith(@"\DosDevices\")) real = real.Substring(12);
+
+                    bool exists = File.Exists(real);
+                    wdPathOk = exists;
+                    wdPathStatus = exists
+                        ? "указывает на существующий файл"
+                        : "путь БИТЫЙ: " + real;
+                }
+            }
+            catch { wdPathStatus = "не удалось прочитать"; }
+
+            list.Add(new DiagResult
+            {
+                Name = "Путь драйвера",
+                Ok = wdPathOk,
+                Status = wdPathStatus,
+                Advice = wdPathOk ? ""
+                       : "Перерегистрируйте драйвер: перезапустите EGRESS от администратора"
+            });
+
             // 3. Системный прокси
             bool proxyOn = IsProxyEnabled();
             list.Add(new DiagResult
@@ -5013,6 +5115,25 @@ namespace Egress
             }
 
             return found.Count == 0 ? "" : string.Join(", ", found.ToArray());
+        }
+
+        /// <summary>
+        /// Читает ImagePath службы из реестра. Пустая строка —
+        /// службы нет.
+        /// </summary>
+        static string ReadServiceImagePath(string name)
+        {
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                           @"SYSTEM\CurrentControlSet\Services\" + name))
+                {
+                    if (key == null) return "";
+                    object v = key.GetValue("ImagePath");
+                    return v == null ? "" : v.ToString();
+                }
+            }
+            catch { return ""; }
         }
 
         string FindConflict()
@@ -6346,6 +6467,98 @@ namespace Egress
     // ══════════════════════════════════════════════════════════
     //  Точка входа
     // ══════════════════════════════════════════════════════════
+    /// <summary>
+    /// Job Object Windows — группа процессов, которую ядро убивает
+    /// целиком, когда закрывается её описатель.
+    ///
+    /// Нужен для движка: если EGRESS аварийно завершится,
+    /// egrsplitcore.exe иначе останется работать и держать WinDivert
+    /// открытым. После этого обход не включается до перезагрузки.
+    ///
+    /// Приём взят из zapret2 (platform/*/job_object.rs).
+    /// </summary>
+    static class JobObject
+    {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+
+        [DllImport("kernel32.dll")]
+        static extern bool SetInformationJobObject(IntPtr hJob, int infoClass,
+            IntPtr lpInfo, uint cbInfo);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool CloseHandle(IntPtr hObject);
+
+        const int JobObjectExtendedLimitInformation = 9;
+        const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+
+        static IntPtr handle = IntPtr.Zero;
+
+        /// <summary>
+        /// Создаёт (один раз) Job Object с автоубийством при закрытии
+        /// и привязывает к нему процесс.
+        /// </summary>
+        public static bool Assign(Process p)
+        {
+            if (p == null) return false;
+            try
+            {
+                if (handle == IntPtr.Zero)
+                {
+                    handle = CreateJobObject(IntPtr.Zero, null);
+                    if (handle == IntPtr.Zero) return false;
+
+                    /*
+                     * JOBOBJECT_EXTENDED_LIMIT_INFORMATION:
+                     *   BasicLimitInformation (64 байта)
+                     *   IoInfo (48), ProcessMemoryLimit (IntPtr),
+                     *   JobMemoryLimit (IntPtr), PeakProcessMemoryUsed,
+                     *   PeakJobMemoryUsed
+                     * LimitFlags лежит по смещению 16.
+                     */
+                    int size = IntPtr.Size == 8 ? 144 : 112;
+                    IntPtr info = System.Runtime.InteropServices.Marshal.AllocHGlobal(size);
+                    try
+                    {
+                        for (int i = 0; i < size; i++)
+                            System.Runtime.InteropServices.Marshal.WriteByte(info, i, 0);
+
+                        System.Runtime.InteropServices.Marshal.WriteInt32(
+                            info, 16, (int)JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE);
+
+                        if (!SetInformationJobObject(handle,
+                                JobObjectExtendedLimitInformation, info, (uint)size))
+                            return false;
+                    }
+                    finally
+                    {
+                        System.Runtime.InteropServices.Marshal.FreeHGlobal(info);
+                    }
+                }
+
+                return AssignProcessToJobObject(handle, p.Handle);
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Закрывает группу — все привязанные процессы завершатся.</summary>
+        public static void Release()
+        {
+            try
+            {
+                if (handle != IntPtr.Zero)
+                {
+                    CloseHandle(handle);
+                    handle = IntPtr.Zero;
+                }
+            }
+            catch { }
+        }
+    }
+
     static class Program
     {
         /*
