@@ -2099,8 +2099,17 @@ namespace Egress
         bool fixWired = false;
         int currentSection = 0;
 
+        /*
+         * Разделы по смыслу:
+         *   Обход       — фейковый SNI, автозапуск
+         *   Сеть        — DNS/DoH, hosts, сертификаты
+         *   Стратегии   — правила по доменам
+         *   Сервисы, Диагностика, Списки, Подбор
+         *   Программа   — версия, папка, сброс настроек
+         */
         static readonly string[] Sections = {
-            "Основные", "Стратегии", "Сервисы", "Диагностика", "Списки", "Подбор", "О программе"
+            "Обход", "Сеть", "Стратегии", "Сервисы", "Диагностика",
+            "Списки", "Подбор", "Программа"
         };
 
         public SettingsForm(string dir)
@@ -2234,12 +2243,13 @@ namespace Egress
             switch (idx)
             {
                 case 0: BuildGeneral(); break;
-                case 1: BuildStrategies(); break;
-                case 2: BuildServices(); break;
-                case 3: BuildDiagnostics(); break;
-                case 4: BuildLists(); break;
-                case 5: BuildPicker(); break;
-                case 6: BuildAbout(); break;
+                case 1: BuildNetwork(); break;
+                case 2: BuildStrategies(); break;
+                case 3: BuildServices(); break;
+                case 4: BuildDiagnostics(); break;
+                case 5: BuildLists(); break;
+                case 6: BuildPicker(); break;
+                case 7: BuildProgram(); break;
             }
 
             /*
@@ -2421,6 +2431,15 @@ namespace Egress
             };
             y += 44;
 
+        }
+
+        // ─────────────────────────────────────────
+        //  Сеть: DNS, hosts, сертификаты
+        // ─────────────────────────────────────────
+        void BuildNetwork()
+        {
+            int y = 0;
+
             // ── DNS ──
             AddTitle("DNS — ЗАЩИТА ОТ ПОДМЕНЫ", ref y);
             AddText("Провайдер перехватывает обычный DNS. DoH идёт по HTTPS", ref y);
@@ -2568,6 +2587,8 @@ namespace Egress
 
             y += 8;
 
+            y += 12;
+
             // ── hosts ──
             AddTitle("ПОДМЕНА АДРЕСОВ (HOSTS)", ref y);
             AddText("Домены, которым Windows подставляет другой адрес", ref y);
@@ -2632,6 +2653,15 @@ namespace Egress
             flow.Controls.Add(btnCerts);
             y += 48;
 
+        }
+
+        // ─────────────────────────────────────────
+        //  Программа: версия, папка, сброс настроек
+        // ─────────────────────────────────────────
+        void BuildProgram()
+        {
+            int y = 0;
+
             // ── Программа ──
             AddTitle("ПРОГРАММА", ref y);
             AddText("EGRESS 1.0", ref y);
@@ -2676,10 +2706,7 @@ namespace Egress
                 if (ResetEngine())
                 {
                     resetInfo.ForeColor = C.Green;
-                    resetInfo.Text = "сброшено";
-
-                    combo.SelectedItem = "www.google.com";
-                    if (combo.SelectedIndex < 0) combo.Text = "www.google.com";
+                    resetInfo.Text = "сброшено (выберите www.google.com в разделе Обход)";
                 }
                 else
                 {
