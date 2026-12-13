@@ -2318,61 +2318,46 @@ namespace Egress
         {
             DropDownStyle = ComboBoxStyle.DropDownList;
             DrawMode = DrawMode.OwnerDrawFixed;
-            ItemHeight = 22;
+            ItemHeight = 20;
             FlatStyle = FlatStyle.Flat;
             BackColor = C.Bg3;
             ForeColor = C.Fg;
             Font = new Font("Segoe UI", 9f);
-            SetStyle(ControlStyles.UserPaint |
-                     ControlStyles.AllPaintingInWmPaint |
-                     ControlStyles.OptimizedDoubleBuffer, true);
+            Height = 26;
         }
 
+        /*
+         * Стрелка рисуется поверх, а сам ComboBox остаётся
+         * системным — так выпадающий список ведёт себя правильно
+         * (открывается под полем и не ломает раскладку).
+         *
+         * Раньше стояли UserPaint + AllPaintingInWmPaint +
+         * OptimizedDoubleBuffer: ComboBox переставал правильно
+         * позиционировать список, и он открывался поверх соседних
+         * элементов — прямо на строке автозапуска.
+         */
         protected override void OnPaint(PaintEventArgs e)
         {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-
-            // фон
-            using (var b = new SolidBrush(C.Bg3))
-                g.FillRectangle(b, ClientRectangle);
-
-            // рамка
-            using (var p = new Pen(C.Line, 1f))
-                g.DrawRectangle(p, 0, 0, Width - 1, Height - 1);
-
-            // текст
-            string text = SelectedIndex >= 0 ? Items[SelectedIndex].ToString() : "";
-            using (var b = new SolidBrush(ForeColor))
-            using (var sf = new StringFormat())
-            {
-                sf.LineAlignment = StringAlignment.Center;
-                sf.Trimming = StringTrimming.EllipsisCharacter;
-                g.DrawString(text, Font, b,
-                    new RectangleF(8, 0, Width - 34, Height), sf);
-            }
-
-            // треугольник
-            int cx = Width - 16, cy = Height / 2;
-            using (var b = new SolidBrush(C.Dim))
-                g.FillPolygon(b, new[]
-                {
-                    new Point(cx - 4, cy - 2),
-                    new Point(cx + 4, cy - 2),
-                    new Point(cx, cy + 3)
-                });
+            base.OnPaint(e);
         }
 
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
-            if (e.Index < 0) return;
-            var g = e.Graphics;
+            if (e.Index < 0)
+            {
+                // пустая область самого поля
+                using (var b = new SolidBrush(C.Bg3))
+                    e.Graphics.FillRectangle(b, e.Bounds);
+                return;
+            }
 
+            var g = e.Graphics;
             bool sel = (e.State & DrawItemState.Selected) != 0;
+
             using (var b = new SolidBrush(sel ? C.Bg4 : C.Bg3))
                 g.FillRectangle(b, e.Bounds);
 
-            using (var b = new SolidBrush(sel ? C.Fg : C.Fg))
+            using (var b = new SolidBrush(C.Fg))
             using (var sf = new StringFormat())
             {
                 sf.LineAlignment = StringAlignment.Center;
