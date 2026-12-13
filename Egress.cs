@@ -2479,9 +2479,13 @@ namespace Egress
             dnsGrid.Columns.Add("host", "ДОМЕН");
             dnsGrid.Columns.Add("before", "ДО");
             dnsGrid.Columns.Add("after", "ПОСЛЕ");
-            dnsGrid.Columns[0].FillWeight = 40;
-            dnsGrid.Columns[1].FillWeight = 30;
-            dnsGrid.Columns[2].FillWeight = 30;
+            dnsGrid.Columns.Add("res", "ИТОГ");
+            dnsGrid.Columns[0].FillWeight = 32;
+            dnsGrid.Columns[1].FillWeight = 24;
+            dnsGrid.Columns[2].FillWeight = 24;
+            dnsGrid.Columns[3].FillWeight = 20;
+            dnsGrid.Columns[3].DefaultCellStyle.Alignment =
+                DataGridViewContentAlignment.MiddleCenter;
             dnsGrid.Location = new Point(0, y);
             dnsGrid.Size = new Size(LayoutWidth, 150);
             dnsGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -2497,10 +2501,24 @@ namespace Egress
             Action fillBefore = () =>
             {
                 dnsGrid.Rows.Clear();
+                bool dohOn = DohActuallyEnabled();
+
                 foreach (var h in dnsTest)
                 {
                     string ip = FirstIp(h);
-                    dnsGrid.Rows.Add(h, ip, "");
+                    bool stub = IsStubIp(ip);
+
+                    string res = stub ? "заглушка" : "адрес";
+
+                    var row = dnsGrid.Rows[dnsGrid.Rows.Add(h, ip, "", res)];
+                    row.Cells[1].Style.ForeColor = stub ? C.Red : C.Fg;
+                    row.Cells[3].Style.ForeColor = stub ? C.Red : C.Green;
+                }
+
+                if (!dohOn)
+                {
+                    dnsInfo.ForeColor = C.Yellow;
+                    dnsInfo.Text = "DoH выключен — Windows спрашивает провайдера напрямую.";
                 }
             };
 
@@ -2530,23 +2548,56 @@ namespace Egress
                             dnsInfo.Text = result;
                             dnsNow.Text = "сейчас: " + DnsSummary();
 
-                            // «после» — с наглядной отметкой
+                            /*
+                             * Таблица должна говорить правду, а не только
+                             * показывать «до/после». Если DoH не применился,
+                             * обе колонки — заглушки провайдера, и смена
+                             * DNS ничего не дала. Пишем это прямо.
+                             */
+                            bool dohOn = DohActuallyEnabled();
+                            bool anyFixed = false;
+
                             for (int i = 0; i < dnsTest.Length && i < dnsGrid.Rows.Count; i++)
                             {
                                 string after = FirstIp(dnsTest[i]);
                                 dnsGrid.Rows[i].Cells[1].Value = before[i];
                                 dnsGrid.Rows[i].Cells[2].Value = after;
 
-                                bool wasStub = before[i].StartsWith("8.47.69.") ||
-                                               before[i].StartsWith("8.6.112.");
-                                bool nowOk = !after.StartsWith("8.47.69.") &&
-                                             !after.StartsWith("8.6.112.") &&
-                                             after != "—";
+                                bool wasStub = IsStubIp(before[i]);
+                                bool nowOk = !IsStubIp(after) && after != "—";
+                                if (nowOk && wasStub) anyFixed = true;
 
                                 dnsGrid.Rows[i].Cells[1].Style.ForeColor =
                                     wasStub ? C.Red : C.Fg;
                                 dnsGrid.Rows[i].Cells[2].Style.ForeColor =
                                     nowOk ? C.Green : C.Red;
+
+                                // ИТОГ по строке — сразу видно, помогло или нет
+                                string verdict;
+                                Color vc;
+                                if (nowOk && !wasStub) { verdict = "работал"; vc = C.Green; }
+                                else if (nowOk) { verdict = "✓ снят"; vc = C.Green; }
+                                else if (wasStub) { verdict = "✗ заглушка"; vc = C.Red; }
+                                else { verdict = "нет адреса"; vc = C.Yellow; }
+
+                                dnsGrid.Rows[i].Cells[3].Value = verdict;
+                                dnsGrid.Rows[i].Cells[3].Style.ForeColor = vc;
+                            }
+
+                            // итоговая строка под таблицей — самое важное
+                            if (!dohOn)
+                            {
+                                dnsInfo.ForeColor = C.Red;
+                                dnsInfo.Text = (dnsInfo.Text.Length > 0 ? dnsInfo.Text + "\n" : "")
+                                    + "✗ DoH НЕ применился: Windows не дал записать настройку.\n"
+                                    + "Оба адреса — заглушки провайдера, смена DNS не помогла.";
+                            }
+                            else if (!anyFixed)
+                            {
+                                dnsInfo.ForeColor = C.Yellow;
+                                dnsInfo.Text = (dnsInfo.Text.Length > 0 ? dnsInfo.Text + "\n" : "")
+                                    + "DoH включён, но заглушки остались: провайдер подменяет "
+                                    + "ответы и на HTTPS-уровне.";
                             }
 
                             btnDoh.Enabled = true;
@@ -3959,6 +4010,16 @@ namespace Egress
                 return addrs == null || addrs.Length == 0;
             }
             catch { return true; }
+        }
+
+        /// <summary>
+        /// true, если адрес — заглушка провайдера
+        /// (8.47.69.0 и 8.6.112.0 и их соседи по /24).
+        /// </summary>
+        static bool IsStubIp(string ip)
+        {
+            if (string.IsNullOrEmpty(ip)) return false;
+            return ip.StartsWith("8.47.69.") || ip.StartsWith("8.6.112.");
         }
 
         /// <summary>Первый адрес домена (для отчёта «до/после»).</summary>
