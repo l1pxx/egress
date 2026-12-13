@@ -2474,27 +2474,30 @@ namespace Egress
             flow.Controls.Add(dnsPick);
             y += 42;
 
+            /*
+             * Три кнопки — минимум, который нужен:
+             *   Применить DNS — проверяет сервер и ставит его
+             *                   (проверка встроена, отдельная не нужна)
+             *   Обновить      — перечитать таблицу доменов
+             *   Вернуть DNS   — откат к прежним настройкам
+             *
+             * «Переподключить» убрана из интерфейса: она делает
+             * release/renew и рвёт сеть, а нужна редко. Если понадобится,
+             * вызвать можно из диагностики.
+             */
             var btnApplyDns = MakeButton("Применить DNS", true);
-            btnApplyDns.Width = 150;
+            btnApplyDns.Width = 160;
             btnApplyDns.Location = new Point(0, y);
-            var btnCheckDns = MakeButton("Проверить", false);
-            btnCheckDns.Width = 110;
-            btnCheckDns.Location = new Point(160, y);
             var btnRefreshDns = MakeButton("Обновить", false);
-            btnRefreshDns.Width = 110;
-            btnRefreshDns.Location = new Point(280, y);
+            btnRefreshDns.Width = 120;
+            btnRefreshDns.Location = new Point(170, y);
             var btnDnsReset = MakeButton("Вернуть DNS", false);
-            btnDnsReset.Width = 120;
-            btnDnsReset.Location = new Point(400, y);
-            var btnDnsReconnect = MakeButton("Переподключить", false);
-            btnDnsReconnect.Width = 130;
-            btnDnsReconnect.Location = new Point(0, y + 44);
+            btnDnsReset.Width = 130;
+            btnDnsReset.Location = new Point(300, y);
             flow.Controls.Add(btnApplyDns);
-            flow.Controls.Add(btnCheckDns);
             flow.Controls.Add(btnRefreshDns);
             flow.Controls.Add(btnDnsReset);
-            flow.Controls.Add(btnDnsReconnect);
-            y += 92;
+            y += 48;
 
             var dnsInfo = new Label();
             dnsInfo.Text = "";
@@ -2595,43 +2598,6 @@ namespace Egress
                 th.Start();
             };
 
-            /*
-             * Проверка сервера БЕЗ применения: только смотрим,
-             * отдаёт ли он заглушки. Полезно перед установкой.
-             */
-            btnCheckDns.Click += (s, e) =>
-            {
-                int pick = dnsPick.SelectedIndex < 0 ? 0 : dnsPick.SelectedIndex;
-                string[] servers = DnsChoices[pick];
-
-                btnCheckDns.Enabled = false;
-                dnsInfo.ForeColor = C.Dim;
-                dnsInfo.Text = "проверяю " + DnsChoiceNames[pick] + " ...";
-
-                var th = new Thread(() =>
-                {
-                    int clean, total;
-                    string detail = CheckDnsServer(servers, out clean, out total);
-
-                    try
-                    {
-                        BeginInvoke(new Action(() =>
-                        {
-                            bool good = clean > 0;
-                            dnsInfo.ForeColor = good ? C.Green : C.Red;
-                            dnsInfo.Text = DnsChoiceNames[pick] + ": " +
-                                           clean + " из " + total + " чистых" +
-                                           (good ? "" : " — сервер отдаёт заглушки") +
-                                           "\n" + detail;
-                            btnCheckDns.Enabled = true;
-                        }));
-                    }
-                    catch { }
-                });
-                th.IsBackground = true;
-                th.Start();
-            };
-
             btnDnsReset.Click += (s, e) =>
             {
                 btnDnsReset.Enabled = false;
@@ -2659,40 +2625,6 @@ namespace Egress
                 th.Start();
             };
 
-            btnDnsReconnect.Click += (s, e) =>
-            {
-                btnDnsReconnect.Enabled = false;
-                dnsInfo.ForeColor = C.Dim;
-                dnsInfo.Text = "переподключаю DNS...";
-
-                var th = new Thread(() =>
-                {
-                    RunPowershell("ipconfig /release");
-                    Thread.Sleep(1500);
-                    RunPowershell("ipconfig /renew");
-                    Thread.Sleep(2000);
-                    RestartDnsClient();
-                    RunPowershell("Clear-DnsClientCache");
-                    Thread.Sleep(1500);
-
-                    bool ok = DnsWorks();
-                    try
-                    {
-                        BeginInvoke(new Action(() =>
-                        {
-                            dnsInfo.ForeColor = ok ? C.Green : C.Red;
-                            dnsInfo.Text = "Переподключено: " +
-                                           (ok ? "сеть работает" : "сеть не ответила");
-                            dnsNow.Text = "сейчас: " + DnsSummary();
-                            fillBefore();
-                            btnDnsReconnect.Enabled = true;
-                        }));
-                    }
-                    catch { }
-                });
-                th.IsBackground = true;
-                th.Start();
-            };
 
             y += 8;
 
