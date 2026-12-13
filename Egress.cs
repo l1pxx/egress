@@ -2421,6 +2421,153 @@ namespace Egress
             };
             y += 44;
 
+            // ── DNS ──
+            AddTitle("DNS — ЗАЩИТА ОТ ПОДМЕНЫ", ref y);
+            AddText("Провайдер перехватывает обычный DNS. DoH идёт по HTTPS", ref y);
+            y += 6;
+
+            var dnsNow = new Label();
+            dnsNow.Text = "сейчас: " + DnsSummary();
+            dnsNow.ForeColor = C.Fg;
+            dnsNow.AutoSize = true;
+            dnsNow.Font = new Font("Segoe UI", 8.5f);
+            dnsNow.Location = new Point(0, y);
+            flow.Controls.Add(dnsNow);
+            y += 28;
+
+            var btnDoh = MakeButton("Включить DoH", true);
+            btnDoh.Width = 150;
+            btnDoh.Location = new Point(0, y);
+            var btnDnsReset = MakeButton("Вернуть DNS", false);
+            btnDnsReset.Width = 140;
+            btnDnsReset.Location = new Point(160, y);
+            flow.Controls.Add(btnDoh);
+            flow.Controls.Add(btnDnsReset);
+            y += 42;
+
+            var dnsInfo = new Label();
+            dnsInfo.Text = "";
+            dnsInfo.ForeColor = C.Dim;
+            dnsInfo.AutoSize = false;
+            dnsInfo.Size = new Size(LayoutWidth, 44);
+            dnsInfo.Font = new Font("Segoe UI", 8.5f);
+            dnsInfo.Location = new Point(0, y);
+            flow.Controls.Add(dnsInfo);
+            y += 48;
+
+            var dnsGrid = MakeGrid();
+            dnsGrid.Columns.Clear();
+            dnsGrid.Columns.Add("host", "ДОМЕН");
+            dnsGrid.Columns.Add("before", "ДО");
+            dnsGrid.Columns.Add("after", "ПОСЛЕ");
+            dnsGrid.Columns[0].FillWeight = 40;
+            dnsGrid.Columns[1].FillWeight = 30;
+            dnsGrid.Columns[2].FillWeight = 30;
+            dnsGrid.Location = new Point(0, y);
+            dnsGrid.Size = new Size(LayoutWidth, 150);
+            dnsGrid.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            flow.Controls.Add(dnsGrid);
+            y += 158;
+
+            /*
+             * Домены, которые провайдер подменяет заглушкой.
+             * Именно на них видно, сработал DoH или нет.
+             */
+            var dnsTest = new[] { "itch.io", "frankerfacez.com", "klipy.com" };
+
+            Action fillBefore = () =>
+            {
+                dnsGrid.Rows.Clear();
+                foreach (var h in dnsTest)
+                {
+                    string ip = FirstIp(h);
+                    dnsGrid.Rows.Add(h, ip, "");
+                }
+            };
+
+            fillBefore();
+
+            btnDoh.Click += (s, e) =>
+            {
+                btnDoh.Enabled = false;
+                dnsInfo.ForeColor = C.Dim;
+                dnsInfo.Text = "включаю...";
+
+                // запоминаем «до» до любых изменений
+                var before = new System.Collections.Generic.List<string>();
+                foreach (var h in dnsTest) before.Add(FirstIp(h));
+
+                var th = new Thread(() =>
+                {
+                    string result = EnableDoh();
+
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            dnsInfo.ForeColor = result.Contains("не заработал") ||
+                                                result.Contains("ошибка")
+                                                ? C.Red : C.Green;
+                            dnsInfo.Text = result;
+                            dnsNow.Text = "сейчас: " + DnsSummary();
+
+                            // «после» — с наглядной отметкой
+                            for (int i = 0; i < dnsTest.Length && i < dnsGrid.Rows.Count; i++)
+                            {
+                                string after = FirstIp(dnsTest[i]);
+                                dnsGrid.Rows[i].Cells[1].Value = before[i];
+                                dnsGrid.Rows[i].Cells[2].Value = after;
+
+                                bool wasStub = before[i].StartsWith("8.47.69.") ||
+                                               before[i].StartsWith("8.6.112.");
+                                bool nowOk = !after.StartsWith("8.47.69.") &&
+                                             !after.StartsWith("8.6.112.") &&
+                                             after != "—";
+
+                                dnsGrid.Rows[i].Cells[1].Style.ForeColor =
+                                    wasStub ? C.Red : C.Fg;
+                                dnsGrid.Rows[i].Cells[2].Style.ForeColor =
+                                    nowOk ? C.Green : C.Red;
+                            }
+
+                            btnDoh.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+
+            btnDnsReset.Click += (s, e) =>
+            {
+                btnDnsReset.Enabled = false;
+                dnsInfo.ForeColor = C.Dim;
+                dnsInfo.Text = "возвращаю...";
+
+                var th = new Thread(() =>
+                {
+                    dnsBackup.Clear();          // возвращаем к текущему состоянию
+                    string r = RestoreDns();
+                    try
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            dnsInfo.ForeColor = C.Yellow;
+                            dnsInfo.Text = r;
+                            dnsNow.Text = "сейчас: " + DnsSummary();
+                            fillBefore();
+                            btnDnsReset.Enabled = true;
+                        }));
+                    }
+                    catch { }
+                });
+                th.IsBackground = true;
+                th.Start();
+            };
+
+            y += 8;
+
             // ── hosts ──
             AddTitle("ПОДМЕНА АДРЕСОВ (HOSTS)", ref y);
             AddText("Домены, которым Windows подставляет другой адрес", ref y);
@@ -3682,6 +3829,257 @@ namespace Egress
             });
 
             return list;
+        }
+
+        // ─────────────────────────────────────────
+        //  DNS и защита от подмены (DNS-over-HTTPS)
+        // ─────────────────────────────────────────
+        /*
+         * Провайдер перехватывает UDP/53 и подсовывает заглушки
+         * (8.47.69.0 / 8.6.112.0): запрос к 1.1.1.1 и 9.9.9.9 тоже
+         * возвращает 0 записей. Смена DNS-сервера бесполезна —
+         * нужен DNS-over-HTTPS по TCP 443.
+         *
+         * БЕЗОПАСНОСТЬ: перед любым изменением сохраняем снимок
+         * текущих настроек. Если после включения DoH разрешение имён
+         * не работает — откатываемся автоматически. Пользователь
+         * без интернета не остаётся.
+         */
+
+        /// <summary>Снимок DNS-настроек одного интерфейса.</summary>
+        class DnsSnapshot
+        {
+            public int Index;
+            public string[] Servers = new string[0];
+            public bool WasAutomatic;
+        }
+
+        readonly System.Collections.Generic.List<DnsSnapshot> dnsBackup =
+            new System.Collections.Generic.List<DnsSnapshot>();
+
+        /// <summary>Читает текущие DNS-серверы активных интерфейсов.</summary>
+        System.Collections.Generic.List<DnsSnapshot> ReadDnsState()
+        {
+            var list = new System.Collections.Generic.List<DnsSnapshot>();
+            try
+            {
+                foreach (var a in System.Net.NetworkInformation.NetworkInterface
+                             .GetAllNetworkInterfaces())
+                {
+                    if (a.OperationalStatus != System.Net.NetworkInformation
+                            .OperationalStatus.Up) continue;
+                    if (a.NetworkInterfaceType == System.Net.NetworkInformation
+                            .NetworkInterfaceType.Loopback) continue;
+
+                    var snap = new DnsSnapshot();
+                    snap.Index = a.GetIPProperties() != null
+                        ? (int)a.GetIPProperties().GetIPv4Properties().Index : -1;
+                    if (snap.Index < 0) continue;
+
+                    var dns = new System.Collections.Generic.List<string>();
+                    foreach (var s in a.GetIPProperties().DnsAddresses)
+                        if (s.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                            dns.Add(s.ToString());
+
+                    snap.Servers = dns.ToArray();
+                    snap.WasAutomatic = dns.Count == 0;
+                    list.Add(snap);
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        /// <summary>Краткое описание текущего DNS для экрана.</summary>
+        string DnsSummary()
+        {
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var s in ReadDnsState())
+            {
+                if (s.Servers.Length == 0) continue;
+                parts.Add(string.Join(", ", s.Servers));
+            }
+            return parts.Count == 0 ? "автоматически (DHCP)"
+                                    : string.Join("  |  ", parts.ToArray());
+        }
+
+        /// <summary>
+        /// Проверяет, разрешается ли имя вообще. Нужен для контроля
+        /// «не остались ли без интернета».
+        /// </summary>
+        static bool DnsWorks()
+        {
+            try
+            {
+                var addrs = System.Net.Dns.GetHostAddresses("www.google.com");
+                return addrs != null && addrs.Length > 0;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Смотрит, отдаётся ли домену заглушка вместо адреса.</summary>
+        static bool IsStubbed(string host)
+        {
+            try
+            {
+                var addrs = System.Net.Dns.GetHostAddresses(host);
+                foreach (var a in addrs)
+                {
+                    string ip = a.ToString();
+                    if (ip.StartsWith("8.47.69.") || ip.StartsWith("8.6.112."))
+                        return true;
+                }
+                return addrs == null || addrs.Length == 0;
+            }
+            catch { return true; }
+        }
+
+        /// <summary>Первый адрес домена (для отчёта «до/после»).</summary>
+        static string FirstIp(string host)
+        {
+            try
+            {
+                var addrs = System.Net.Dns.GetHostAddresses(host);
+                foreach (var a in addrs)
+                    if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        return a.ToString();
+                return "—";
+            }
+            catch { return "—"; }
+        }
+
+        /// <summary>
+        /// Включает DNS-over-HTTPS.
+        /// Возвращает текст для экрана; при неудаче откатывается сам.
+        /// </summary>
+        string EnableDoh()
+        {
+            if (!IsAdmin())
+                return "нужны права администратора";
+
+            // снимок для отката — только если ещё не снимали
+            if (dnsBackup.Count == 0)
+                dnsBackup.AddRange(ReadDnsState());
+
+            var sb = new StringBuilder();
+            try
+            {
+                var ifaces = ReadDnsState();
+                if (ifaces.Count == 0) return "нет активных интерфейсов";
+
+                foreach (var s in ifaces)
+                {
+                    string alias = InterfaceAliasOf(s.Index);
+                    if (alias == null) continue;
+
+                    RunPowershell(
+                        "Set-DnsClientServerAddress -InterfaceIndex " + s.Index +
+                        " -ServerAddresses ('1.1.1.1','1.0.0.1')");
+                    sb.AppendLine("DNS: 1.1.1.1, 1.0.0.1 на «" + alias + "»");
+                }
+
+                // включаем DoH (отключение отката на UDP — важно,
+                // иначе Windows снова вернётся к заглушкам)
+                RunPowershell(
+                    "foreach ($ip in @('1.1.1.1','1.0.0.1','8.8.8.8','8.8.4.4')) { " +
+                    "try { Set-DnsClientDohServerAddress -ServerAddress $ip " +
+                    "-AutoUpgradeToDoh $true -AllowFallbackToUdp $false " +
+                    "-ErrorAction Stop } catch { } }");
+
+                RunPowershell("Clear-DnsClientCache");
+                Thread.Sleep(1200);
+
+                // ── контроль: не остались ли без интернета ──
+                if (!DnsWorks())
+                {
+                    string restored = RestoreDns();
+                    return "DoH не заработал — настройки возвращены.\n" + restored;
+                }
+
+                sb.AppendLine("DoH включён");
+                return sb.ToString().Trim();
+            }
+            catch (Exception ex)
+            {
+                string restored = RestoreDns();
+                return "ошибка: " + ex.Message + "\n" + restored;
+            }
+        }
+
+        /// <summary>
+        /// Возвращает DNS к тому, что было до включения DoH.
+        /// Вызывается и вручную, и автоматически при сбое.
+        /// </summary>
+        string RestoreDns()
+        {
+            if (!IsAdmin()) return "нужны права администратора";
+
+            // если снимка нет — возвращаем автоматическое получение
+            var backup = dnsBackup.Count > 0 ? dnsBackup : ReadDnsState();
+            try
+            {
+                foreach (var s in backup)
+                {
+                    if (s.WasAutomatic || s.Servers.Length == 0)
+                        RunPowershell("Set-DnsClientServerAddress -InterfaceIndex " +
+                                      s.Index + " -ResetServerAddresses");
+                    else
+                        RunPowershell("Set-DnsClientServerAddress -InterfaceIndex " +
+                                      s.Index + " -ServerAddresses ('" +
+                                      string.Join("','", s.Servers) + "')");
+                }
+
+                // автообновление DoH выключаем, иначе останется включённым
+                RunPowershell(
+                    "foreach ($ip in @('1.1.1.1','1.0.0.1','8.8.8.8','8.8.4.4')) { " +
+                    "try { Set-DnsClientDohServerAddress -ServerAddress $ip " +
+                    "-AutoUpgradeToDoh $false -ErrorAction Stop } catch { } }");
+
+                RunPowershell("Clear-DnsClientCache");
+                Thread.Sleep(800);
+
+                dnsBackup.Clear();
+                return DnsWorks() ? "DNS восстановлен" : "DNS восстановлен (проверьте сеть)";
+            }
+            catch (Exception ex) { return "ошибка отката: " + ex.Message; }
+        }
+
+        /// <summary>Имя интерфейса по индексу (для сообщений).</summary>
+        static string InterfaceAliasOf(int index)
+        {
+            try
+            {
+                foreach (var a in System.Net.NetworkInformation.NetworkInterface
+                             .GetAllNetworkInterfaces())
+                {
+                    if (a.OperationalStatus != System.Net.NetworkInformation
+                            .OperationalStatus.Up) continue;
+                    var props = a.GetIPProperties();
+                    if (props == null) continue;
+                    var v4 = props.GetIPv4Properties();
+                    if (v4 != null && v4.Index == index) return a.Name;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>Запускает PowerShell-команду скрыто, ждёт завершения.</summary>
+        static void RunPowershell(string command)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("powershell",
+                    "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" +
+                    command.Replace("\"", "\\\"") + "\"");
+                psi.CreateNoWindow = true;
+                psi.UseShellExecute = false;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                var p = Process.Start(psi);
+                p.WaitForExit(15000);
+            }
+            catch { }
         }
 
         bool IsAdmin()
