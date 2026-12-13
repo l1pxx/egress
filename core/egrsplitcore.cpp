@@ -1669,7 +1669,8 @@ int main(int argc, char **argv) {
 
     time_t last_strategy_check = 0;
     long long last_strategy_mtime = 0;
-std::vector<unsigned char> buf(65536);
+    long long last_lists_mtime = 0;
+    std::vector<unsigned char> buf(65536);
     WINDIVERT_ADDRESS wa;
     UINT rl = 0;
 
@@ -1944,6 +1945,58 @@ std::vector<unsigned char> buf(65536);
                                                     base + "lists");
                 if (nfiles > 0) {
                     printf("[egrsplitcore] стратегии перезагружены: %d файлов\n", nfiles);
+                    fflush(stdout);
+                }
+            }
+
+            /*
+             * ПЕРЕЗАГРУЗКА СПИСКОВ ДОМЕНОВ.
+             *
+             * Раньше rt.hosts и rt.ips читались ОДИН РАЗ при старте.
+             * Пользователь добавлял домен в lists\hosts-games.txt,
+             * стратегии перечитывались, но проверка
+             *   «этот домен нам интересен?» (rt.hosts.match)
+             * всё ещё работала по старому набору — и новый домен
+             * проходил мимо обхода до перезапуска движка.
+             *
+             * Теперь следим и за папкой lists: изменился самый свежий
+             * файл — перечитываем домены, подсети и исключения.
+             */
+            WIN32_FIND_DATAA fl;
+            HANDLE hl = FindFirstFileA((base + "lists\\*.txt").c_str(), &fl);
+            FILETIME newestList = {0, 0};
+            if (hl != INVALID_HANDLE_VALUE) {
+                do {
+                    if (CompareFileTime(&fl.ftLastWriteTime, &newestList) > 0)
+                        newestList = fl.ftLastWriteTime;
+                } while (FindNextFileA(hl, &fl));
+                FindClose(hl);
+            }
+            long long lstamp = ((long long)newestList.dwHighDateTime << 32) |
+                               (long long)newestList.dwLowDateTime;
+            if (lstamp && lstamp != last_lists_mtime) {
+                bool first = (last_lists_mtime == 0);
+                last_lists_mtime = lstamp;
+
+                // на самом первом проходе ничего не перечитываем:
+                // main() уже загрузил списки
+                if (!first) {
+                    rt.hosts = Domains();
+                    rt.ips = IpRanges();
+                    rt.host_excl = Domains();
+                    rt.ips_excl = IpRanges();
+
+                    load_glob(lists_dir, "hosts", &rt.hosts, nullptr);
+                    load_glob(lists_dir, "ipset", nullptr, &rt.ips);
+                    load_exclude(excl_dir, &rt.host_excl, &rt.ips_excl);
+
+                    // локальные и служебные подсети — как в main()
+                    rt.ips_excl.add("0.0.0.0/8"); rt.ips_excl.add("10.0.0.0/8");
+                    rt.ips_excl.add("100.64.0.0/10"); rt.ips_excl.add("127.0.0.0/8");
+                    rt.ips_excl.add("169.254.0.0/16"); rt.ips_excl.add("172.16.0.0/12");
+                    rt.ips_excl.add("192.168.0.0/16"); rt.ips_excl.add("224.0.0.0/4");
+
+                    printf("[egrsplitcore] списки перезагружены\n");
                     fflush(stdout);
                 }
             }
