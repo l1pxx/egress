@@ -132,6 +132,29 @@ namespace Egress
             Shown += (s, e) =>
             {
                 if (startHidden) HideToTray(true);
+
+                /*
+                 * Самолечение при переносе папки.
+                 *
+                 * Программу могли переместить (или её передали на
+                 * другой ПК). Тогда служба WinDivert и задача
+                 * автозапуска ссылаются на старый путь: движок не
+                 * поднимется, автозапуск молча не работает.
+                 *
+                 * Правки в системе делает SettingsForm (у него есть
+                 * нужные привилегии и методы работы с задачей),
+                 * поэтому просто создаём форму — она всё починит.
+                 */
+                try
+                {
+                    if (Program.IsAdmin())
+                    {
+                        using (var sf = new SettingsForm(appDir))
+                            sf.SelfHeal();
+                    }
+                }
+                catch { }
+
                 if (startEngineOnLoad) StartEngine();
             };
 
@@ -3234,6 +3257,129 @@ namespace Egress
         //  Автозапуск
         // ─────────────────────────────────────────
         static readonly string TaskName = "EGRESS";
+
+        /// <summary>
+        /// Читает команду, которую запускает задача автозапуска.
+        /// Пустая строка — задачи нет или прочитать не удалось.
+        /// </summary>
+        string TaskCommand()
+        {
+            try
+            {
+                Type t = Type.GetTypeFromProgID("Schedule.Service");
+                if (t == null) return "";
+                dynamic svc = Activator.CreateInstance(t);
+                svc.Connect();
+                dynamic root = svc.GetFolder("\\");
+                dynamic task = root.GetTask(TaskName);
+                if (task == null) return "";
+                return (string)task.Definition.Actions.Item(1).Path;
+            }
+            catch { return ""; }
+        }
+
+        /// <summary>
+        /// Чинит автозапуск, если задача указывает на старый путь.
+        ///
+        /// Зачем: при переносе папки (или передаче программы другому
+        /// человеку) задача остаётся со старым путём и при входе
+        /// в Windows запускает несуществующий файл — автозапуск
+        /// молча не работает. Пересоздаём задачу на текущий путь.
+        /// </summary>
+        bool RepairAutostart()
+        {
+            try
+            {
+                if (!TaskExists()) return false;
+
+                string want = Path.Combine(appDir, "EGRESS.exe");
+                string have = TaskCommand();
+
+                // задачи нет команды — пересоздадим
+                if (have.Length == 0)
+                    return CreateTask();
+
+                if (string.Equals(Path.GetFullPath(have), Path.GetFullPath(want),
+                        StringComparison.OrdinalIgnoreCase))
+                    return false;   // путь верный, чинить нечего
+
+                // путь не тот — пересоздаём
+                DeleteTask();
+                return CreateTask();
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Чинит службу WinDivert, если её путь указывает на папку,
+        /// из которой программу уже перенесли.
+        ///
+        /// Причина: WinDivert.dll регистрирует службу со своим путём
+        /// при первом запуске. Если папку потом переместить или
+        /// передать программу другому человеку, служба остаётся
+        /// со старым путём, и движок падает с WinDivertOpen failed.
+        /// Перерегистрируем службу на текущий файл.
+        /// </summary>
+        bool RepairWinDivertService()
+        {
+            try
+            {
+                string img = ReadServiceImagePath("WinDivert");
+                if (img.Length == 0) return false;      // службы нет — WinDivert создаст сам
+
+                string real = img.Trim('"', ' ');
+                if (real.StartsWith(@"\??\")) real = real.Substring(4);
+                else if (real.StartsWith(@"\DosDevices\")) real = real.Substring(12);
+
+                if (File.Exists(real)) return false;    // путь рабочий
+
+                // ищем наш .sys рядом с движком
+                string sys = Path.Combine(appDir, "WinDivert64.sys");
+                if (!File.Exists(sys)) sys = Path.Combine(appDir, "WinDivert32.sys");
+                if (!File.Exists(sys)) return false;
+
+                // удаляем битую службу и даём WinDivert создать заново
+                ExecOk("sc", "stop WinDivert");
+                Thread.Sleep(300);
+                ExecOk("sc", "delete WinDivert");
+                Thread.Sleep(500);
+
+                /*
+                 * Принудительно не регистрируем: WinDivert.dll сделает
+                 * это сам при следующем WinDivertOpen, уже с нашим путём.
+                 * Возвращаем true — движку надо перезапуститься.
+                 */
+                return true;
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// Самолечение при переносе программы в другую папку.
+        ///
+        /// Вызывается из MainForm при старте. Ничего не показывает
+        /// и не требует от пользователя действий — реестр, задача
+        /// и драйвер чинятся молча.
+        /// Возвращает число исправлений.
+        /// </summary>
+        public int SelfHeal()
+        {
+            int fixedCount = 0;
+            try
+            {
+                if (!IsAdmin()) return 0;
+
+                // 1) служба WinDivert
+                try { if (RepairWinDivertService()) fixedCount++; }
+                catch { }
+
+                // 2) задача автозапуска
+                try { if (RepairAutostart()) fixedCount++; }
+                catch { }
+            }
+            catch { }
+            return fixedCount;
+        }
 
         bool TaskExists()
         {
