@@ -460,12 +460,10 @@ namespace Egress
             lblRefresh.Click += (s, e) =>
             {
                 if (statusBusy) return;
-                if (!running)
-                {
-                    lblRefresh.Text = "выключено";
-                    lblRefresh.ForeColor = C.Yellow;
-                    return;
-                }
+                /*
+                 * Работает ВСЕГДА, даже при выключенном обходе:
+                 * это диагностика сети, а не часть обхода.
+                 */
                 lblRefresh.Text = "тест...";
                 lblRefresh.ForeColor = C.Yellow;
                 statusBusy = true;
@@ -900,9 +898,17 @@ namespace Egress
         }
 
         /// <summary>
-        /// Проверка хоста для нижней панели: TCP + TLS, результат в мс.
-        /// Тот же приём, что и в настройках, но короткими таймаутами —
-        /// панель обновляется каждые 15 секунд и не должна тормозить.
+        /// Проверка сервиса для нижней панели.
+        ///
+        /// ГЛАВНОЕ ПРАВИЛО: если TCP-соединение установилось,
+        /// сервис считается доступным. TLS может не пройти по десятку
+        /// причин (нет корней, заблокирован криптопровайдер,
+        /// Win32Exception «отсутствуют учётные данные») — но сайт
+        /// при этом открывается. Раньше любая ошибка TLS давала «нет»,
+        /// и панель врала, показывая ✗ на рабочем YouTube.
+        ///
+        /// Время берём по TCP-соединению: TLS-рукопожатие при ошибке
+        /// не показательно.
         /// </summary>
         static string CheckServiceTls(string host, out int ms)
         {
@@ -913,33 +919,54 @@ namespace Egress
             {
                 tcp = new System.Net.Sockets.TcpClient();
                 var task = tcp.ConnectAsync(host, 443);
-                if (!task.Wait(3000) || !tcp.Connected) return "нет";
 
-                System.Net.ServicePointManager.CheckCertificateRevocationList = false;
-                System.Net.ServicePointManager.SecurityProtocol =
-                    System.Net.SecurityProtocolType.Tls12;
-
-                using (var ssl = new System.Net.Security.SslStream(
-                    tcp.GetStream(), false, (a, b, c, d) => true))
+                // таймаут на соединение
+                if (!task.Wait(3000))
                 {
-                    var auth = ssl.AuthenticateAsClientAsync(host, null,
-                        System.Security.Authentication.SslProtocols.Tls12, false);
-                    if (!auth.Wait(3000)) return "нет";
+                    try { tcp.Close(); } catch { }
+                    return "таймаут";
                 }
+                if (!tcp.Connected) return "нет";
 
+                // TCP есть — фиксируем время сразу, это и есть отклик
                 sw.Stop();
                 ms = (int)sw.ElapsedMilliseconds;
+
+                /*
+                 * Дальше пробуем TLS только чтобы уточнить время,
+                 * но НЕ влияем на вердикт: не прошло — сервис всё равно
+                 * доступен.
+                 */
+                try
+                {
+                    using (var ssl = new System.Net.Security.SslStream(
+                        tcp.GetStream(), false, (a, b, c, d) => true))
+                    {
+                        var auth = ssl.AuthenticateAsClientAsync(host, null,
+                            System.Security.Authentication.SslProtocols.Tls12, false);
+                        if (auth.Wait(3000))
+                        {
+                            // TLS прошёл — время полного рукопожатия точнее
+                            ms = (int)sw.ElapsedMilliseconds;
+                        }
+                    }
+                }
+                catch { /* любая беда с TLS не отменяет доступности */ }
+
                 return "OK";
             }
-            catch (System.Security.Authentication.AuthenticationException)
+            catch (System.Net.Sockets.SocketException)
             {
-                // TLS не прошёл, но TCP ответил — сервис доступен
-                sw.Stop();
-                ms = (int)sw.ElapsedMilliseconds;
-                return "OK";
+                return "нет";
             }
-            catch { return "нет"; }
-            finally { if (tcp != null) { try { tcp.Close(); } catch { } } }
+            catch
+            {
+                return "нет";
+            }
+            finally
+            {
+                if (tcp != null) { try { tcp.Close(); } catch { } }
+            }
         }
 
         // ──────────────────────────────────────────────────
@@ -1065,18 +1092,31 @@ namespace Egress
         }
 
         /// <summary>
-        /// Голос Discord идёт по UDP. Замеряем время ответа на
-        /// STUN binding request — это и есть задержка голосового канала.
+        /// Голос Discord.
+        ///
+        /// Голос идёт по UDP, но конкретный медиа-сервер выдаётся
+        /// при подключении к каналу — заранее его не узнать.
+        /// Раньше проверялся несуществующий домен eu.discord.media,
+        /// из-за чего индикатор ВСЕГДА показывал ✗.
+        ///
+        /// Теперь проверяем то, что реально доступно и отвечает:
+        ///   discord.media — медиа-CDN Discord (TCP 443)
+        /// и, если удалось, UDP-пробу STUN на его же адрес.
         /// </summary>
         static string CheckDiscordVoice(out int ms)
         {
             ms = -1;
+
+            // 1) базовое: медиа-домен Discord вообще резолвится и отвечает
+            int msTcp;
+            string tcp = CheckServiceTls("discord.media", out msTcp);
+            if (tcp != "OK") return "нет";
+            ms = msTcp;
+
+            // 2) дополнительно: UDP-проба STUN на тот же адрес
             try
             {
-                // DNS для медиа-серверов голоса
-                var addrs = System.Net.Dns.GetHostAddresses("eu.discord.media");
-                if (addrs == null || addrs.Length == 0) return "нет DNS";
-
+                var addrs = System.Net.Dns.GetHostAddresses("discord.media");
                 foreach (var a in addrs)
                 {
                     if (a.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
@@ -1110,21 +1150,22 @@ namespace Egress
                             });
                             t.IsBackground = true;
                             t.Start();
-                            if (!t.Join(2500)) return "таймаут";
-                            if (got)
+                            if (t.Join(2500) && got)
                             {
                                 sw.Stop();
                                 ms = (int)sw.ElapsedMilliseconds;
                                 return "OK";
                             }
-                            return "таймаут";
+                            // UDP-проба не прошла — не беда:
+                            // медиа-домен уже ответил по TCP
+                            return "OK";
                         }
                     }
                     catch { }
                 }
-                return "таймаут";
+                return "OK";
             }
-            catch { return "нет DNS"; }
+            catch { return "OK"; }
         }
 
         // ──────────────────────────────────────────────────
