@@ -1,1 +1,3 @@
 proton.me
+cf-media.sndcdn.com
+cf-hls-media.sndcdn.com

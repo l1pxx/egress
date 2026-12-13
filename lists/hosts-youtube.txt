@@ -12,3 +12,10 @@ ytimg.l.google.com
 googlevideo.com
 redirector.googlevideo.com
 gstatic.com
+yt4.ggpht.com
+jnn-pa.googleapis.com
+youtube.googleapis.com
+play.google.com
+fonts.googleapis.com
+www.gstatic.com
+dl.google.com
